@@ -46,9 +46,9 @@ public class PositiveTests
     }
 
     [SkippableFact]
-    public void UnixUserPulseAudioIsSocket() 
+    public void LinuxUserPulseAudioIsSocket() 
     {
-        Skip.If(IsWindows, reason: $"{nameof(UnixUserPulseAudioIsSocket)} supported on Unix-like machines only.");
+        Skip.IfNot(OperatingSystem.IsLinux(), reason: $"{nameof(LinuxUserPulseAudioIsSocket)} supported on Unix-like machines only.");
         Assert.True(IsSocket("/run/user/1000/pulse/native"));
     }
 
@@ -59,9 +59,9 @@ public class PositiveTests
     }
 
     [SkippableFact]
-    public void NonExistentUnixDevicePathIsNotBlockDevice()
+    public void NonExistentUnixDevicePathIsBlockDevice()
     {
-        Skip.If(IsWindows, reason: $"{nameof(NonExistentUnixDevicePathIsNotBlockDevice)} supported on Unix-like machines only.");
+        Skip.If(IsWindows, reason: $"{nameof(NonExistentUnixDevicePathIsBlockDevice)} supported on Unix-like machines only.");
         Assert.True(IsBlockDevice("/dev/sd9"));
     }
 }
