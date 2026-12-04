@@ -23,9 +23,40 @@ public static partial class Library
     );
 
     /// <summary> Flags used for validating path input. </summary>
+    /// <remarks> Negative flags (IsNot*)  are defined first to avoid collision with their positive counterparts (Is*). </remarks>
     [Flags]
-    public enum ValidationFlags
+    public enum ValidationFlags : short
     {
+        None = 0,
+
+        /// <summary> Checks if the path doesn't represent a block device. </summary>
+        /// <remarks> Checks !IsBlockDevice </remarks>
+        IsNotBlockDevice = 1,
+
+        /// <summary> Checks if the path doesn't represent a directory. </summary>
+        /// <remarks> Checks <code>!IsDirectory</code> </remarks>
+        IsNotDirectory = 2,
+
+        /// <summary> Checks if the path doesn't represent a file. </summary>
+        /// <remarks> Checks <code>!IsFile</code> </remarks>
+        IsNotFile = 4,
+
+        /// <summary> Checks if the path doesn't represent a pipe (fifo). </summary>
+        /// <remarks> Checks <code>!IsPipe</code> </remarks>
+        IsNotPipe = 8,
+
+        /// <summary> Checks if the path doesn't represent a symlink. </summary>
+        /// <remarks> Checks <code>!IsSymlink</code> </remarks>
+        IsNotSymlink = 16,
+
+        /// <summary> Checks if the path doesn't represent a Unix socket. </summary>
+        /// <remarks> Checks <code>!IsSocket</code> </remarks>
+        IsNotSocket = 32,
+
+        /// <summary> Checks if the path is not reserved by one of the 4 supported OS. </summary>
+        /// <remarks> Checks <code>!IsReserved</code> </remarks>
+        IsNotReserved = 64,
+
         /// <summary> Checks if the path represents a Unix block device. </summary>
         /// <remarks> Absolute path starts with /dev/* on Unix-like systems, or
         ///     /dev/sdX - SATA, SAS, and USB storage
@@ -33,57 +64,30 @@ public static partial class Library
         ///     /dev/vda - a virtual disk on a KVM or cloud guest
         ///     /dev/mmcblk0 - an SD card or eMMC device
         /// </remarks>
-        IsBlockDevice = 1,
+        IsBlockDevice = 128,
 
         /// <summary> Checks if the path represents a directory. </summary>
         /// <remarks> Uses <code>Directory.Exists()</code></remarks>
-        IsDirectory = 2,
+        IsDirectory = 256,
 
         /// <summary> Checks if the path represents a file. </summary>
         /// <remarks> Uses <code>File.Exists()</code></remarks>
-        IsFile = 4,
+        IsFile = 512,
 
         /// <summary> Checks if the path represents a named pipe (fifo). </summary>
-        IsPipe = 8,
+        IsPipe = 1024,
 
         /// <summary> Checks if the path represents a symlink. </summary>
         /// <remarks> Uses <code>Directory.ResolveLinkTarget(path, returnFinalTarget: false)</code> or equivalent.</remarks>
-        IsSymlink = 16,
+        IsSymlink = 2048,
 
         /// <summary> Checks if the path represents a Unix socket. </summary>
-        IsSocket = 32,
+        IsSocket = 4096,
 
         /// <summary> Checks if the path is reserved by one of the 4 supported OS. </summary>
         /// <remarks> Uses IsBlockDevice and an extensive list of known root directories that are reserved for OS operations. </remarks>
-        IsReserved = 64,
-
-        /// <summary> Checks if the path doesn't represent a block device. </summary>
-        /// <remarks> Checks !IsBlockDevice </remarks>
-        IsNotBlockDevice = -1,
-
-        /// <summary> Checks if the path doesn't represent a directory. </summary>
-        /// <remarks> Checks <code>!IsDirectory</code> </remarks>
-        IsNotDirectory = -2,
-
-        /// <summary> Checks if the path doesn't represent a file. </summary>
-        /// <remarks> Checks <code>!IsFile</code> </remarks>
-        IsNotFile = -4,
-
-        /// <summary> Checks if the path doesn't represent a pipe (fifo). </summary>
-        /// <remarks> Checks <code>!IsPipe</code> </remarks>
-        IsNotPipe = -8,
-
-        /// <summary> Checks if the path doesn't represent a symlink. </summary>
-        /// <remarks> Checks <code>!IsSymlink</code> </remarks>
-        IsNotSymlink = -16,
-
-        /// <summary> Checks if the path doesn't represent a Unix socket. </summary>
-        /// <remarks> Checks <code>!IsSocket</code> </remarks>
-        IsNotSocket = -32,
-
-        /// <summary> Checks if the path is not reserved by one of the 4 supported OS. </summary>
-        /// <remarks> Checks <code>!IsReserved</code> </remarks>
-        IsNotReserved = -64,
+        IsReserved = 8192,
+        
     }
 
 
@@ -93,7 +97,7 @@ public static partial class Library
     /// <param name="Identified">A collection of identified PathValidationFlags computed by SafePath.Identify()</param>
     /// <param name="FullPath">The absolute path on disk that was resolved using the provided path, or null.</param>
     /// <param name="FailureReason">A nullable string dictating the reason for failure.</param>
-    public sealed record PathValidationResult(bool IsValid, ValidationFlags RequestedFlags, ValidationFlags IdentifiedFlags, string? FullPath, string? FailureReason);
+    public sealed record PathValidationResult(bool IsValid, ValidationFlags Requested, ValidationFlags Identified, string? FullPath, string? FailureReason);
 
     /// <summary> Represents data used for determination in SafePath.Evaluate(); </summary>
     /// <param name="Positive">The flag representing a positive match for this condition.</param>
@@ -117,8 +121,6 @@ public static partial class Library
         "/System", "/Library", "/Applications", "/Volumes", "/private", "/cores",
         "/compat", "/rescue", "/boot", "/boot/efi",
     ];
-
-    
 
     private static readonly string[] Subscripts = [
         "⁰", // U+2070 
@@ -159,7 +161,13 @@ public static partial class Library
         new(ValidationFlags.IsReserved, ValidationFlags.IsNotReserved, "reserved path", [])
     ];
 
-    public static PathValidationResult Validate(string path, ValidationFlags requestedFlags, bool rejectSubscriptChars = false)
+    /// <summary> Validates that the provided path matches the rules put forth by the requested ValidationFlags. </summary>
+    /// <param name="path">The path to use for determination</param>
+    /// <param name="requested">The desired <c>ValidationFlags</c> to match against the provided path.</param>
+    /// <param name="rejectSubscriptChars">Whether or not subscript characters should be rejected outright, with no exceptions.</param>
+    /// <returns>A <see cref="PathValidationResult"/> record containing data collected during the determination process.</returns>
+    /// <exception cref="ArgumentException"></exception>
+    public static PathValidationResult Validate(string path, ValidationFlags requested, bool rejectSubscriptChars = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         
@@ -168,11 +176,16 @@ public static partial class Library
         TryGetFullPath(path, out string? fullPath);
 
         var identified = Identify(path, fullPath);
-        var failureString = Evaluate(requestedFlags, identified);
-        return new PathValidationResult(failureString is null, requestedFlags, identified, fullPath, failureString);
+        var failureString = Evaluate(requested, identified);
+        return new PathValidationResult(failureString is null, requested, identified, fullPath, failureString);
     }
 
-    public static ValidationFlags Identify(string rawPath, string? fullPath = null)
+    /// <summary> Identifies the POSITIVE flags that pertain to the provided path. </summary>
+    /// <remarks> This does not handle the negative flags, those are handled by <see cref="Validate(string, ValidationFlags, bool)"/>. </remarks>
+    /// <param name="rawPath">An unsanitized path that will be used to initialize <c>fullPath</c>, if not provided.</param>
+    /// <param name="fullPath">The absolute path resolved by Path.GetFullPath()</param>
+    /// <returns>A collection of <c>ValidationFlags</c> that pertain to the provided path. </returns>
+    private static ValidationFlags Identify(string rawPath, string? fullPath = null)
     {
         ValidationFlags identified = 0;
 
@@ -186,10 +199,10 @@ public static partial class Library
             if (!fullPathPresent || string.IsNullOrWhiteSpace(fullPath)) { return identified; }
         }
 
-
         bool isBlockDevice = IsBlockDevice(rawPath);
 
-        // Checked 
+        // If any of these arms are executed, the previous flag remains applied.
+        // This will result in for example `/dev/bin` being resolved as `IsDirectory, IsReserved`
         if (IsReservedPath(rawPath, fullPath, isBlockDevice)) { identified |= ValidationFlags.IsReserved;    }
         if (isBlockDevice)                                    { identified |= ValidationFlags.IsBlockDevice; }
         if (Directory.Exists(fullPath))                       { identified |= ValidationFlags.IsDirectory;   }
@@ -201,7 +214,14 @@ public static partial class Library
         return identified;
     }
 
-    private static void CheckConditionState(ValidationFlags requestedFlags, ValidationFlags identifiedFlags, Condition condition, ref List<string> failures)
+    /// <summary>
+    /// Performs a platform check for the provided condition, then validates the identified flags contains the requested flags.
+    /// </summary>
+    /// <param name="requested">A collection of requested <c>ValidationFlags</c></param>
+    /// <param name="identified">A collection of flags that were identified as applying to the provided path.</param>
+    /// <param name="condition">The condition whose state will be checked.</param>
+    /// <param name="failures">A list of failure messages that occurred.</param>
+    private static void CheckConditionState(ValidationFlags requested, ValidationFlags identified, Condition condition, ref List<string> failures)
     {
         foreach (var unsupportedPlatform in condition.UnsupportedPlatforms) 
         { 
@@ -213,42 +233,41 @@ public static partial class Library
         
         }
 
-        bool wantsPositive = HasRequested(requestedFlags, condition.Positive);
-        bool wantsNegative = HasRequested(requestedFlags, condition.Negative);
-        bool isAsExpected = identifiedFlags.HasFlag(condition.Positive);
+        bool wantsPositive = HasRequested(requested, condition.Positive);
+        bool wantsNegative = HasRequested(requested, condition.Negative);
+        bool hasPositive = identified.HasFlag(condition.Positive);
 
-        if (wantsPositive && !isAsExpected) { failures.Add($"expected {condition.Name}");                }
-        if (wantsNegative && isAsExpected)  { failures.Add($"expected not {condition.Name}");            }
-        if (wantsPositive && wantsNegative) { failures.Add($"contradicting flags for {condition.Name}"); }
+        if (wantsPositive && !hasPositive) { failures.Add($"expected {condition.Name}");                }
+        else if (wantsNegative && hasPositive)  { failures.Add($"expected not {condition.Name}");            }
+        else if (wantsPositive && wantsNegative) { failures.Add($"contradicting flags for {condition.Name}"); }
+
     }
     
-    private static string? Evaluate(ValidationFlags requestedFlags, ValidationFlags identified)
+    /// <summary> Checks the defined Condition objects using the requested and identified flags. </summary>
+    /// <param name="requested">The </c>ValidationFlags</c> passed to <c>SafePath.Library.Validate</c></param>
+    /// <param name="identified">The </c>ValidationFlags</c> that apply to the provided path.</param>
+    /// <returns>A nullable string; Contains error logs if not null.</returns>
+    private static string? Evaluate(ValidationFlags requested, ValidationFlags identified)
     {
         List<string> failures = [];
 
         foreach (var condition in Conditions) {
-            CheckConditionState(requestedFlags, identified, condition, ref failures);
+            CheckConditionState(requested, identified, condition, ref failures);
         }
 
-        return failures.Count == 0 ? null : string.Join("; ", failures);
+        return failures.Count == 0 ? null : string.Join(Environment.NewLine, failures);
     }
 
-    /// <summary>
-    /// Uses a bitwise AND operator to determine if <c>requestedFlags</c> has <c>flagToCheck</c> set.
-    /// </summary>
-    /// <param name="requestedFlags">A single flag or collection of flags seperated by a bitwise OR operator.</param>
-    /// <param name="flagToCheck">A single flag whose existance in <c>requestedFlags</c> is checked.</param>
-    /// <returns><c>true</c> if <c>requestedFlags</c> has <c>flagToCheck</c></returns>
-    private static bool HasRequested(ValidationFlags requestedFlags, ValidationFlags flagToCheck)
+    /// <summary> Uses a bitwise AND operator to determine if <c>requested</c> has <c>flagToCheck</c> set. </summary>
+    /// <param name="requested">A single flag or collection of flags seperated by a bitwise OR operator.</param>
+    /// <param name="flagToCheck">A single flag whose existance in <c>requested</c> is checked.</param>
+    /// <returns><c>true</c> if <c>requested</c> has <c>flagToCheck</c></returns>
+    private static bool HasRequested(ValidationFlags requested, ValidationFlags flagToCheck)
     {
-        int reqFlag = (int)requestedFlags;
+        int reqFlag = (int)requested;
         int ftc = (int)flagToCheck;
         
-        if (ftc > 0) { return (reqFlag & ftc) == ftc; }
-
-        // Negative members: sign-magnitude contract. OR-ing distinct negatives collapses;
-        // callers should pass constraints individually or use a dedicated constraint model.
-        return (reqFlag & ftc) == ftc || reqFlag == ftc;
+        return ftc > 0 && (reqFlag & ftc) == ftc;
     }
 
     /// <summary> Determines whether or not the provided path represents a symbolic link to another path on disk. </summary>
@@ -317,6 +336,8 @@ public static partial class Library
         
         if (!wasRetrieved) { return false; }
         
+        // This generic catchall for '/dev/*' adds a behavior change that is not present in any other Is* function.
+        // If a path starts with '/dev/' then it's rejected to prevent overwriting device files.
         return fullPath!.StartsWith("/dev/", StringComparison.Ordinal);
     }
 
@@ -381,8 +402,16 @@ public static partial class Library
         return false;
     }
 
+    /// <summary> Checks whether or not the provided path is reserved by Windows. </summary>
+    /// <param name="path">The path to use for determination.</param>
+    /// <param name="comparison">A <c>StringComparison</c> member</param>
+    /// <returns><c>true</c> if the path is reserved, otherwise <c>false</c>.</returns>
     private static bool IsReservedWindowsPath(string path, StringComparison comparison) => IsReservedBySystem(path, WindowsReservedPaths, comparison);
     
+    /// <summary> Checks whether or not the provided path is reserved by Unix. </summary>
+    /// <param name="path">The path to use for determination.</param>
+    /// <param name="comparison">A <c>StringComparison</c> member</param>
+    /// <returns><c>true</c> if the path is reserved, otherwise <c>false</c>.</returns>
     private static bool IsReservedUnixPath(string path, StringComparison comparison) => IsReservedBySystem(path, UnixReservedPaths, comparison);
 
     /// <summary> Used by <c>IsReservedWindowsPath</c> and <c>IsReservedUnixPath</c> </summary>
@@ -428,10 +457,8 @@ public static partial class Library
         return false;
     }
 
-    /// <summary>
-    /// Determines whether or not the provided path contains substring chars as defined by Subscripts
-    /// </summary>
-    /// <param name="path"></param>
+    /// <summary> Determines whether or not the provided path contains substring chars as defined by Subscripts. </summary>
+    /// <param name="path">The path to use for determination.</param>
     /// <returns></returns>
     private static bool HasSubscriptChars(string path) => Subscripts.Any(path.Contains);
     
@@ -530,7 +557,7 @@ public static partial class Library
     }
 
     /// <summary> Resolves the UnixFileType of the provided path. </summary>
-    /// <param name="path"></param>
+    /// <param name="path">The path to use for determination.</param>
     /// <returns>
     /// Unix-like machines, call LStat(2) (from libc/glibc), Windows machines return <c>UnixFileType.None</c>.<br/>
     /// </returns>
@@ -613,7 +640,6 @@ public static partial class Library
         /// <summary> ID of device containing file </summary>
         public ulong st_dev;
 
-
         [FieldOffset(8)]
         /// <summary> inode number </summary>
         public ulong st_ino;
@@ -680,6 +706,6 @@ public static partial class Library
         public int _padding;
     }
 
-    [LibraryImport("libc", EntryPoint = "stat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    [LibraryImport("libc", EntryPoint = "lstat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int LStat(string path, out Stat buf);
 }
