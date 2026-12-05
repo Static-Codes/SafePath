@@ -12,7 +12,8 @@ using static SafePath.Library;
 
 var path = "/usr/bin";
 
-// Single flags are also supported, below shows two flags being evaluated with a bitwise OR operator. 
+// Single flags are also supported.
+// Below shows two flags being evaluated with a bitwise OR operator. 
 var flags = ValidationFlags.IsDirectory | ValidationFlags.IsReserved;
 var result = Validate(path, flags);
 
@@ -28,7 +29,8 @@ using static SafePath.Library;
 
 var path = "/usr/bin";
 
-// Single flags are also supported, below shows two flags being evaluated with a bitwise OR operator. 
+// Single flags are also supported.
+// Below shows two flags being evaluated with a bitwise OR operator. 
 var flags = ValidationFlags.IsNotFile | ValidationFlags.IsNotSymlink;
 var result = Validate(path, flags);
 
