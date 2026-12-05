@@ -4,7 +4,10 @@ Coming in at only 22 kilobytes when compiled, its small but powerful, supporting
 
 ## Usage
 ```cs
-// The following example validates that the Unix user binary directory is indeed a directory and is reserved by the Unix file system.
+// The following example validates that the Unix user binary directory is indeed:
+// - A directory
+// - Reserved by the Unix file system.
+
 using static SafePath.Library;
 
 var path = "/usr/bin";
@@ -17,7 +20,10 @@ Console.WriteLine($"Validation: {result.IsValid ? \"Passed\" : \"Failed\""});
 ```
 
 ```cs
-// The following example validates that the Unix user binary directory is NOT a file and NOT a symlink.
+// The following example validates that the Unix user binary directory is:
+// - NOT a file
+// - NOT a symlink.
+
 using static SafePath.Library;
 
 var path = "/usr/bin";
