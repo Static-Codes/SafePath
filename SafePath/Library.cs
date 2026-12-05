@@ -3,14 +3,14 @@ using System.Runtime.Versioning;
 
 namespace SafePath;
 
-/// <summary> A cross-platform library for path classification and validation on Windows, macOS, Linux, and FreeBSD. </summary>
+/// <summary> A lightweight cross-platform library for path classification and validation on Windows, macOS, Linux, and FreeBSD. </summary>
 public static partial class Library
 {   
     /// <summary> Whether or not the current platform is a Unix-like machine. </summary>
     private static readonly bool IsUnixLike = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD();
     
     /// <summary>
-    /// Return true if the caller is on a Unix-like or Windows 10/11 machine, otherwise throws a <c>PlatformNotSupportedException.<c>
+    /// Return true if the caller is on a Unix-like or Windows 10/11 machine, otherwise throws a <c>PlatformNotSupportedException.</c>
     /// </summary>
     /// <remarks>This variable is not used in the API, it serves purely as a runtime-check for platform compatibility. </remarks>
     private static readonly bool IsRunningOnSupportedPlatform = 
@@ -27,6 +27,7 @@ public static partial class Library
     [Flags]
     public enum ValidationFlags : short
     {
+        /// <summary> No flags were requested or identified. </summary>
         None = 0,
 
         /// <summary> Checks if the path doesn't represent a block device. </summary>
@@ -103,6 +104,7 @@ public static partial class Library
     /// <param name="Positive">The flag representing a positive match for this condition.</param>
     /// <param name="Negative">The flag representing a negative match for this condition.</param>
     /// <param name="Name">A short identifier for the current condition.</param>
+    /// <param name="UnsupportedPlatforms">The platforms that do not support this condition </param>
     public sealed record Condition(ValidationFlags Positive, ValidationFlags Negative, string Name, OSPlatform[] UnsupportedPlatforms);
 
     /// <summary>
@@ -187,7 +189,7 @@ public static partial class Library
     /// <returns>A collection of <c>ValidationFlags</c> that pertain to the provided path. </returns>
     private static ValidationFlags Identify(string rawPath, string? fullPath = null)
     {
-        ValidationFlags identified = 0;
+        ValidationFlags identified = ValidationFlags.None;
 
         bool fullPathPresent = fullPath is not null;
 
@@ -244,8 +246,8 @@ public static partial class Library
     }
     
     /// <summary> Checks the defined Condition objects using the requested and identified flags. </summary>
-    /// <param name="requested">The </c>ValidationFlags</c> passed to <c>SafePath.Library.Validate</c></param>
-    /// <param name="identified">The </c>ValidationFlags</c> that apply to the provided path.</param>
+    /// <param name="requested">The <c>ValidationFlags</c> passed to <c>SafePath.Library.Validate</c></param>
+    /// <param name="identified">The <c>ValidationFlags</c> that apply to the provided path.</param>
     /// <returns>A nullable string; Contains error logs if not null.</returns>
     private static string? Evaluate(ValidationFlags requested, ValidationFlags identified)
     {
@@ -267,7 +269,7 @@ public static partial class Library
         int reqFlag = (int)requested;
         int ftc = (int)flagToCheck;
         
-        return ftc > 0 && (reqFlag & ftc) == ftc;
+        return ftc > (int)ValidationFlags.None && (reqFlag & ftc) == ftc;
     }
 
     /// <summary> Determines whether or not the provided path represents a symbolic link to another path on disk. </summary>
@@ -354,8 +356,14 @@ public static partial class Library
     /// </item>
     /// <item>
     /// Checks if the path is a Windows system directory on current machine's boot drive.
+    /// </item>
     /// <b>Unix-Like</b><br/>
-    /// <param name="path">The path to use for determination.</param>
+    /// <item> Checks if the path is a Unix system directory.</item>
+    /// </list>
+    /// </remarks>
+    /// <param name="rawPath">An unsanitized path that will be used to initialize <c>fullPath</c>, if not provided.</param>
+    /// <param name="fullPath">The absolute path resolved by Path.GetFullPath()</param>
+    /// <param name="knownBlockDevice">If the path was already identified as a block device.</param>
     /// <returns><c>true</c> if the provided path is a reserved system path, otherwise <c>false</c></returns>
     public static bool IsReservedPath(string rawPath, string? fullPath = null, bool? knownBlockDevice = null)
     {
@@ -416,7 +424,7 @@ public static partial class Library
 
     /// <summary> Used by <c>IsReservedWindowsPath</c> and <c>IsReservedUnixPath</c> </summary>
     /// <param name="path">The path to check against reservation lists.</param>
-    /// <param name="reservedPaths">A list of reserved paths that <c>path</c> will be checked against.</param>
+    /// <param name="systemPaths">A list of reserved paths that <c>path</c> will be checked against.</param>
     /// <param name="comparison">A StringComparison enum used for the comparison.</param>
     /// <returns>Returns <c>true</c> if the path is reserved, otherwise <c>false</c>.</returns>
     private static bool IsReservedBySystem(string path, string[] systemPaths, StringComparison comparison)
@@ -548,6 +556,7 @@ public static partial class Library
         /// <item>
         /// A network socket operates at RING3 over a network protocol such as HTTP(S)/1.0, HTTP(S)/2, HTTP(S)/3, TCP/IP, QUIC, etc;
         /// A Unix Domain socket are much lower level; occuring entirely at the kernel level (RING0), allowing inter-process communication over a shared endpoint.
+        /// </item>
         /// </list>
         /// </remarks>
         DomainSocket, 
@@ -556,10 +565,11 @@ public static partial class Library
         Unknown 
     }
 
-    /// <summary> Resolves the UnixFileType of the provided path. </summary>
+    /// <summary> Resolves the UnixFileType of the provided path using LStat(2). </summary>
     /// <param name="path">The path to use for determination.</param>
     /// <returns>
-    /// Unix-like machines, call LStat(2) (from libc/glibc), Windows machines return <c>UnixFileType.None</c>.<br/>
+    /// <b>Windows</b> machines will always return <see cref="UnixFileMode.None"/> <br/>
+    /// <b>Unix-like</b> machines, will return the appropriate <see cref="UnixFileMode.None"/>
     /// </returns>
     public static UnixFileType GetUnixFileType(string path)
     {
@@ -637,72 +647,70 @@ public static partial class Library
     private struct Stat
     {
         [FieldOffset(0)]
-        /// <summary> ID of device containing file </summary>
+        // ID of device containing file
         public ulong st_dev;
 
         [FieldOffset(8)]
-        /// <summary> inode number </summary>
+        // inode number
         public ulong st_ino;
 
         [FieldOffset(16)]
-        /// <summary> number of hard links </summary>
+        // number of hard links
         public ulong st_nlink;
 
         [FieldOffset(24)]
-        /// <summary> protection </summary>
+        // protection
         public uint st_mode;
 
         [FieldOffset(28)]
-        /// <summary> user ID of owner </summary>
+        // user ID of owner
         public uint st_uid;
 
         [FieldOffset(32)]
-        /// <summary> group ID of owner </summary>
+        // group ID of owner
         public uint st_gid;
 
         [FieldOffset(40)]
-        /// <summary> device ID (if special file) </summary>
+        // device ID (if special file)
         public ulong st_rdev;
 
         [FieldOffset(48)]
-        /// <summary> total size, in bytes </summary>
+        // total size, in bytes 
         public long st_size;
 
         [FieldOffset(56)]
-        /// <summary> blocksize for file system I/O </summary>
+        // blocksize for file system I/O
         public long st_blksize;
 
         [FieldOffset(64)]
-        /// <summary> number of 512B blocks allocated </summary>
+        // number of 512B blocks allocated
         public long st_blocks;
 
         [FieldOffset(72)]
-        /// <summary> time of last access </summary>
+        // time of last access
         public long st_atime;
 
         // [FieldOffset(80)]
-        // /// <summary> time of last access (nanoseconds) </summary>
+        // /// <summary> time of last access (nanoseconds)
         // public long st_atimensec;
 
         [FieldOffset(88)]
-        /// <summary> time of last modification </summary>
+        // time of last modification 
         public long st_mtime;
 
         // [FieldOffset(96)]
-        // /// <summary> time of last modification (nanoseconds)</summary>
+        // time of last modification (nanoseconds)
         // public long st_mtimensec;
         
         [FieldOffset(104)]
-        /// <summary> time of last status change </summary>
+        // time of last status change
         public long st_ctime;
 
         [FieldOffset(144)]
-        /// <summary> 
-        /// The native call to LStat(2) returns a struct that is 144 bytes in length.
-        /// LayoutKind.Sequential incorrectly returned a managed struct that was 128 bytes in length
-        /// This padding is unused by the library but declared to avoid the following <c>AccessViolationException</c>: <br/>
-        /// "Attempted to read or write protected memory. This is often an indication that other memory is corrupt." <br/>
-        /// </summary>
+        // The native call to LStat(2) returns a struct that is 144 bytes in length.
+        // LayoutKind.Sequential incorrectly returned a managed struct that was 128 bytes in length
+        // This padding is unused by the library but declared to avoid the following <c>AccessViolationException</c>: <br/>
+        // "Attempted to read or write protected memory. This is often an indication that other memory is corrupt." <br/>
         public int _padding;
     }
 
