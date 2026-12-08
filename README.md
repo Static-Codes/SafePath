@@ -1,6 +1,6 @@
 A lightweight C# lib for path classification and validation in .NET 10.
 
-Coming in at only 22 kilobytes when compiled, its small but powerful, supporting Windows 10/11, macOS 14+, FreeBSD, and any Linux distro supporting .NET 10.
+Coming in at only 22 kilobytes when compiled, its small but powerful, supporting Windows 10/11, macOS 12+, FreeBSD 12+, and any Linux distro supporting .NET 10 (glibc 2.2.8+ or musl 1.2.5+).
 
 ## Usage
 ```cs
