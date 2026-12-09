@@ -21,5 +21,5 @@
 using System.Runtime.CompilerServices;
 
 // Allowing the macOS/FreeBSD StatLayout objects and Decode() function to be visible to SafePath.Tests.
-// This ensures that the macOS and FreeBSD layouts can be unit tested on any supported host OS.
+// This ensures that the macOS and FreeBSD layouts can be unit tested on any supported TestPlatform.
 [assembly: InternalsVisibleTo("SafePath.Tests")]
