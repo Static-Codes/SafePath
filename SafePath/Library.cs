@@ -1000,34 +1000,34 @@ public static partial class Library
     /// <item> <c>S_IFSOCK</c> => UnixFileType.DomainSocket </item>
     /// </list>
     /// </remarks>
-    private const uint S_IFMT = 0xF000;
+    internal const uint S_IFMT = 0xF000;
     
     /// <summary> Maps to <c>UnixFileType.Fifo</c> </summary>
-    private const uint S_IFIFO = 0x1000;
+    internal const uint S_IFIFO = 0x1000;
 
     /// <summary> Maps to <c>UnixFileType.CharacterDevice</c> </summary>
-    private const uint S_IFCHR = 0x2000;
+    internal const uint S_IFCHR = 0x2000;
 
     /// <summary> Maps to <c>UnixFileType.Directory</c> </summary>
-    private const uint S_IFDIR = 0x4000;
+    internal const uint S_IFDIR = 0x4000;
 
     /// <summary> Maps to <c>UnixFileType.BlockDevice</c> </summary>    
-    private const uint S_IFBLK = 0x6000;
+    internal const uint S_IFBLK = 0x6000;
 
     /// <summary> Maps to <c>UnixFileType.RegularFile</c> </summary>
-    private const uint S_IFREG = 0x8000;
+    internal const uint S_IFREG = 0x8000;
 
     /// <summary> Maps to <c>UnixFileType.Symlink</c> </summary>
-    private const uint S_IFLNK = 0xA000;
+    internal const uint S_IFLNK = 0xA000;
 
     /// <summary> Maps to <c>UnixFileType.DomainSocket</c> </summary>
-    private const uint S_IFSOCK = 0xC000;
+    internal const uint S_IFSOCK = 0xC000;
 
     /// <summary> Represents ErrnoNoEntry. </summary>
-    private const int ENOENT = 0x02;
+    internal const int ENOENT = 0x02;
 
     /// <summary> Represents ErrnoNotDirectory. </summary>
-    private const int ENOTDIR = 0x14;
+    internal const int ENOTDIR = 0x14;
 
     /// <summary> A struct used for tracking the st_dev, st_ino, and st_mode bytes. </summary>
     
@@ -1059,13 +1059,25 @@ public static partial class Library
     /// <param name="ModeOffset">The 16-bit mode_t field's byte offset.</param>
     internal readonly record struct StatLayout(string Name, int DeviceOffset, byte DeviceSize, int InodeOffset, short ModeOffset);
 
-    /// <summary> Unlike <c>stat(2)/lstat(2)</c> which utilize a different layout on a per architecture basis, statx(2) thankfully has a consistent layout.</summary>
+    /// <summary> 
+    /// Unlike <c>stat(2)/lstat(2)</c> which utilize a different layout on a per architecture basis, statx(2) thankfully has a consistent layout.
+    /// </summary>
     /// <remarks> Offsets: 
     /// <list type="bullet"> 
-    /// <item><c>stx_mode</c> is a <c>UInt16</c> at offset 28.</item>
-    /// <item><c>stx_ino</c> is a <c>UInt64</c> at offset 32.</item> 
-    /// <item><c>stx_dev_major</c> is a <c>UInt32</c> at offset 136.</item>
-    /// <item><c>stx_dev_minor</c> is a <c>UInt32</c> at offset 140.</item> 
+    /// <item><c>stx_mask</c> is a <c>UInt32</c> at offsets <c>0</c> through <c>3</c>.</item>
+    /// <item><c>stx_blksize</c> is a <c>UInt32</c> at offsets <c>4</c> through <c>7</c>.</item>
+    /// <item><c>stx_attributes</c> is a <c>UInt64</c> at offsets <c>8</c> through <c>15</c>.</item>
+    /// <item><c>stx_nlink</c> is a <c>UInt32</c> at offsets <c>16</c> through <c>19</c>.</item>
+    /// <item><c>stx_uid</c> is a <c>UInt32</c> at offsets <c>20</c> through <c>23</c>.</item>
+    /// <item><c>stx_gid</c> is a <c>UInt32</c> at offsets <c>24</c> through <c>27</c>.</item>
+    /// <item><c>stx_mode</c> is a <c>UInt16</c> at offsets <c>28</c> and <c>29</c>.</item>
+    /// <item><c>__spare0</c> is a <c>UInt16</c> at offsets <c>30</c> and <c>31</c>.</item>
+    /// <item><c>stx_ino</c> is a <c>UInt64</c> at offsets <c>32</c> through <c>39</c>.</item>
+    /// <item><c>stx_size</c>, <c>stx_blocks</c>, <c>stx_attributes_mask</c>, and the four <c>statx_timestamp</c> fields occupy offsets <c>40</c> through <c>127</c>.</item>
+    /// <item><c>stx_rdev_major</c> is a <c>UInt32</c> at offsets <c>128</c> through <c>131</c>.</item>
+    /// <item><c>stx_rdev_minor</c> is a <c>UInt32</c> at offsets <c>132</c> through <c>135</c>.</item>
+    /// <item><c>stx_dev_major</c> is a <c>UInt32</c> at offsets <c>136</c> through <c>139</c>.</item>
+    /// <item><c>stx_dev_minor</c> is a <c>UInt32</c> at offsets <c>140</c> through <c>143</c>.</item>
     /// </list>
     /// </remarks>
     internal static readonly StatLayout LinuxLayout = new(
@@ -1077,13 +1089,15 @@ public static partial class Library
     );
 
     /// <summary>
-    /// By using the $INODE64 symbols, marshalling on <see cref="Stat"/> can be done with a consistent layout across both Silicon and Intel machines. 
+    /// Supports macOS 12+ using the $INODE64 symbols, marshalling is done with <see cref="Stat"/> on both Intel and Silicon machines. 
     /// </summary>
     /// <remarks> 
     /// <list type="bullet"> 
-    /// <item><c>st_dev</c> is an <c>Int32</c> at offset 0.</item>
-    /// <item><c>st_mode</c> is a <c>UInt16</c> at offset 4.</item> 
-    /// <item><c>st_ino</c> is a <c>UInt64</c> at offset 8.</item>
+    /// <item><c>st_dev</c> is an <c>Int32</c> at offsets <c>0</c> through <c>3</c>.</item>
+    /// <item><c>st_mode</c> is a <c>UInt16</c> at offsets <c>4</c> and <c>5</c>.</item> 
+    /// <item><c>st_nlink</c> is a <c>UInt16</c> at offsets <c>6</c> and <c>7</c>.</item>
+    /// <item><c>st_ino</c> is a <c>UInt64</c> at offsets <c>8</c> through <c>15</c>.</item>
+    /// <item><c>st_uid</c> is a <c>UInt32</c> at offsets <c>16</c> through <c>19</c>.</item>
     /// </list>
     /// </remarks>
     internal static readonly StatLayout macOSLayout = new(
@@ -1098,18 +1112,21 @@ public static partial class Library
     /// Supports FreeBSD 12+ using <see cref="Stat"/> through the same marshalling as <see cref="macOSLayout"/> (with different types/offsets).
     /// </summary>
     /// <remarks> 
-    /// <list type="bullet"> 
-    /// <item><c>st_dev</c> is an <c>UInt64</c> at offset 0.</item>
-    /// <item><c>st_ino</c> is a <c>UInt16</c> at offset 24.</item>
-    /// <item><c>st_mode</c> is a <c>UInt64</c> at offset 8.</item> 
+    /// <list type="bullet">
+    /// <item><c>st_dev</c> is a <c>UInt64</c> at offset <c>0</c> through <c>7</c>.</item>
+    /// <item><c>st_ino</c> is a <c>UInt64</c> at offset <c>8</c> through <c>15</c>.</item>
+    /// <item><c>st_nlink</c> is a <c>UInt64</c> at offset <c>16</c> through <c>23</c>.</item>
+    /// <item><c>st_mode</c> is a <c>UInt16</c> at offset <c>24</c> and <c>25</c>.</item>
+    /// <item><c>st_padding0</c> is a <c>UInt16</c> at offset <c>26</c> and <c>27</c>.</item>
+    /// <item><c>st_uid</c> is a <c>UInt32</c> at offsets <c>28</c> through <c>31</c>.</item>
     /// </list>
     /// </remarks>
     internal static readonly StatLayout FreeBsdLayout = new(
-        Name: "FreeBSD [lstat]", 
-        DeviceOffset: 0, 
-        DeviceSize: 8, 
-        InodeOffset: 24, 
-        ModeOffset: 8
+        Name: "FreeBSD [lstat]",
+        DeviceOffset: 0,
+        DeviceSize: 8,
+        InodeOffset: 8,
+        ModeOffset: 24
     );
 
     /// <summary> The <see cref="StatLayout"/> associated with the current Unix-like/Linux platform, or <c>null</c> on Windows. </summary>
