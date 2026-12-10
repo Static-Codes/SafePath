@@ -180,8 +180,8 @@ public static partial class Library
     /// <param name="FullPath">A nullable string representing either the absolute path resolved by TryGetFullPath(), or <c>null</c>.</param>
     /// <param name="Exists"><c>true</c> if the path exists, otherwise <c>false</c>.</param>
     /// <param name="FileType">The UnixFileType resolved from the provided path. Note: symlinks are never followed.</param>
-    /// <param name="IsDirectory"><c>true</c> if the object is a directory, otherwise <c>false</c>.</param>
-    /// <param name="IsSymlink"><c>true</c> if the object is a symlink, or an NTFS reparse point on Windows, otherwise <c>false</c>.</param>
+    /// <param name="IsDirectory"><c>true</c> if the path is a directory, otherwise <c>false</c>.</param>
+    /// <param name="IsSymlink"><c>true</c> if the path is a symlink, or an NTFS reparse point on Windows, otherwise <c>false</c>.</param>
     /// <param name="Dev">The device id on Unix-like/Linux, or 0 on Windows.</param>
     /// <param name="Ino">The inode number on Unix-like/Linux or 0 on Windows.</param>
     /// <param name="FailureReason">A nullable string dictating the reason for failure.</param>
@@ -190,7 +190,7 @@ public static partial class Library
         bool Exists, 
         UnixFileType FileType, 
         bool IsDirectory, 
-        bool IsSymlink, 
+        bool IsSymlink,
         ulong Dev, 
         ulong Ino, 
         string? FailureReason
@@ -212,8 +212,17 @@ public static partial class Library
         "/usr/sbin", "/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libx32",
 
         // macOS
-        "/System", "/Library", "/Applications", "/Volumes", "/private", 
-        "/private/var/", "/cores", "/compat", "/rescue", "/boot/efi",
+        "/System", "/Library", "/Applications", "/Volumes", "/cores",
+        "/compat", "/rescue", "/boot/efi",
+
+        // macOS (Extended)
+        // A unique quirk of the Darwin kernel, is that "/etc", "/var", and "/tmp" are symlinks to "/private".
+        // In SafePath v0.1.0.0-prerelease:
+        // These symlinks would be incorrectly classified as reserved directories, despite "/private" itself not being reserved.
+        // This had an unintended consequence on ScratchSpace.CreateFile(), which lead to the created file sharing this misclassification.
+        // 
+        // As of SafePath v0.1.1.0-prerelease, "/var/folders/*" and "/private/tmp" are correctly identified with ValidationFlags.IsNotReserved
+        "/private/etc", "/private/var/run", "/private/var/db", "/private/var/root", "/private/var/vm",
     ];
 
     /// <summary> The characters rejected when <c>rejectSubscriptChars</c> is set to <c>true</c>. </summary>
@@ -1073,7 +1082,13 @@ public static partial class Library
     /// <item><c>stx_mode</c> is a <c>UInt16</c> at offsets <c>28</c> and <c>29</c>.</item>
     /// <item><c>__spare0</c> is a <c>UInt16</c> at offsets <c>30</c> and <c>31</c>.</item>
     /// <item><c>stx_ino</c> is a <c>UInt64</c> at offsets <c>32</c> through <c>39</c>.</item>
-    /// <item><c>stx_size</c>, <c>stx_blocks</c>, <c>stx_attributes_mask</c>, and the four <c>statx_timestamp</c> fields occupy offsets <c>40</c> through <c>127</c>.</item>
+    /// <item><c>stx_size</c> is a <c>UInt64</c> at offsets <c>40</c> through <c>47</c>.</item>
+    /// <item><c>stx_blocks</c> is a <c>UInt64</c> at offsets <c>48</c> through <c>55</c>.</item>
+    /// <item><c>stx_attributes_mask</c> is a <c>UInt64</c> at offsets <c>56</c> through <c>63</c>.</item>
+    /// <item><c>stx_atime</c> is a <c>statx_timestamp</c> at offsets <c>64</c> through <c>79</c>.</item>
+    /// <item><c>stx_btime</c> is a <c>statx_timestamp</c> at offsets <c>80</c> through <c>95</c>.</item>
+    /// <item><c>stx_ctime</c> is a <c>statx_timestamp</c> at offsets <c>96</c> through <c>111</c>.</item>
+    /// <item><c>stx_mtime</c> is a <c>statx_timestamp</c> at offsets <c>112</c> through <c>127</c>.</item>
     /// <item><c>stx_rdev_major</c> is a <c>UInt32</c> at offsets <c>128</c> through <c>131</c>.</item>
     /// <item><c>stx_rdev_minor</c> is a <c>UInt32</c> at offsets <c>132</c> through <c>135</c>.</item>
     /// <item><c>stx_dev_major</c> is a <c>UInt32</c> at offsets <c>136</c> through <c>139</c>.</item>
