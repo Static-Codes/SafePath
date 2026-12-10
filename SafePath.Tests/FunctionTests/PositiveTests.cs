@@ -66,16 +66,16 @@ public class PositiveTests
     }
 
     [SkippableFact]
-    public void LinuxUserPulseAudioIsSocket() 
+    public void UserPulseAudioIsSocket_Linux() 
     {
-        Skip.IfNot(OperatingSystem.IsLinux(), reason: $"{nameof(LinuxUserPulseAudioIsSocket)} supported on Unix-like machines only.");
+        Skip.IfNot(OperatingSystem.IsLinux(), reason: $"{nameof(UserPulseAudioIsSocket_Linux)} supported on Linux machines only.");
         Assert.True(IsSocket("/run/user/1000/pulse/native"));
     }
 
     [SkippableFact]
-    public void LinuxRunDirectoryIsReserved()
+    public void RunDirectoryIsReserved_Unix()
     {
-        Skip.IfNot(OperatingSystem.IsLinux(), reason: $"{nameof(LinuxRunDirectoryIsReserved)} supported on Linux Machines only.");
+        Skip.If(IsWindows, reason: $"{nameof(RunDirectoryIsReserved_Unix)} supported on Unix Machines only.");
     }
 
     [SkippableFact]

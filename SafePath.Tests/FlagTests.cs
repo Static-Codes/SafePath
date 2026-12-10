@@ -20,6 +20,7 @@
 
 namespace SafePath.Tests;
 
+using System.Runtime.Versioning;
 using Xunit;
 using static SafePath.Library;
 
@@ -27,9 +28,16 @@ using static SafePath.Library;
 public class FlagTests
 {
     
-    [Fact] 
-    public void UserBinaryDirectoryIsNotFileOrSymlink()
+    [SkippableFact]
+    [UnsupportedOSPlatform("windows")] 
+    public void UserBinaryDirectoryIsNotFileOrSymlink_Unix()
     {
+        Skip.If(
+            OperatingSystem.IsWindows(), 
+            reason: $"{nameof(UserBinaryDirectoryIsNotFileOrSymlink_Unix)} supported on Unix Machines only."
+        );
+        
+
         var path = "/usr/bin";
         var flags = ValidationFlags.IsNotFile | ValidationFlags.IsNotSymlink;
         var result = Validate(path, flags);
@@ -45,9 +53,14 @@ public class FlagTests
     }
 
     [SkippableFact] 
-    public void UserBinaryDirectoryIsADirectoryAndIsReserved()
+    [UnsupportedOSPlatform("windows")]
+    public void UserBinaryDirectory_IsADirectoryAndIsReserved_Unix()
     {
-        Skip.If(OperatingSystem.IsWindows(), reason: $"{nameof(UserBinaryDirectoryIsADirectoryAndIsReserved)} supported on Unix Machines only.");
+        Skip.If(
+            OperatingSystem.IsWindows(), 
+            reason: $"{nameof(UserBinaryDirectory_IsADirectoryAndIsReserved_Unix)} supported on Unix Machines only."
+        );
+        
         var path = "/usr/bin";
         var flags = ValidationFlags.IsDirectory | ValidationFlags.IsReserved;
         var result = Validate(path, flags);
@@ -62,12 +75,30 @@ public class FlagTests
         }
     }
 
-    [SkippableFact] 
-    public void LinuxPulseAudioIsSocket()
+    [PlatformFact(TestPlatform.Linux)]
+    public void PulseAudioIsSocketAndIsReserved_Linux()
     {
-        Skip.IfNot(OperatingSystem.IsLinux(), reason: $"{nameof(UserBinaryDirectoryIsADirectoryAndIsReserved)} supported on Linux Machines only.");
+        var path = "/run/user/1000/pulse/native";
+        var flags = ValidationFlags.IsSocket | ValidationFlags.IsReserved;
+        var result = Validate(path, flags);
+        try {
+            Assert.True(result.IsValid);
+        }
+        catch (Xunit.Sdk.TrueException ex) {
+            Console.WriteLine($"Failed to validate {path} using flags {flags}.");
+            Console.WriteLine($"Failure reason: {result.FailureReason}");
+            Console.WriteLine($"Error: {ex.Message}");
+            Environment.Exit(1);
+        }
+    }
+
+
+    [PlatformFact(TestPlatform.MacOS)]
+    public void PulseAudioIsNotSocketMacOS()
+    {
+        Skip.IfNot(OperatingSystem.IsMacOS(), reason: $"{nameof(PulseAudioIsNotSocketMacOS)} supported on Linux Machines only.");
         var path = "/usr/bin";
-        var flags = ValidationFlags.IsDirectory | ValidationFlags.IsReserved;
+        var flags = ValidationFlags.IsNotSocket;
         var result = Validate(path, flags);
         try {
             Assert.True(result.IsValid);
