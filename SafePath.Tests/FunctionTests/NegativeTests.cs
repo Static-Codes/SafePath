@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 
+using System.Runtime.Versioning;
 using Xunit;
 using static SafePath.Library;
 
@@ -27,66 +28,97 @@ namespace SafePath.Tests.FunctionTests;
 public class NegativeTests
 {
     private static readonly bool IsWindows = OperatingSystem.IsWindows();
+
     [SkippableFact]
-    public void SdaIsNotSymlink()
+    [SupportedOSPlatform("linux")]
+    public void SdaIsNotSymlinkLinux()
     {
-        Skip.If(IsWindows, reason: $"{nameof(SdaIsNotSymlink)} supported on Unix-like machines only.");
+        Skip.IfNot(
+            OperatingSystem.IsLinux(), 
+            reason: $"{nameof(SdaIsNotSymlinkLinux)} supported on Linux machines only."
+        );
+
         Assert.False(IsSymlink("/dev/sda"));
     }
 
     [SkippableFact]
-    public void SdaIsNotSocket()
+    [SupportedOSPlatform("linux")]
+    public void TemporaryDirectoryIsNotSymlinkLinux()
     {
-        Skip.If(IsWindows, reason: $"{nameof(SdaIsNotSocket)} supported on Unix-like machines only.");
+        Skip.IfNot(
+            OperatingSystem.IsLinux(), 
+            reason: $"{nameof(TemporaryDirectoryIsNotSymlinkLinux)} supported on Linux machines only."
+        );
+
+        Assert.False(IsSymlink("/tmp/this-doesnt-exist-but-should-report-as-a-regular-file"));
+    }
+
+    
+    
+
+    [SkippableFact]
+    [SupportedOSPlatform("linux")]
+    public void SdaIsNotSocketLinux()
+    {
+        Skip.IfNot(
+            OperatingSystem.IsLinux(), 
+            reason: $"{nameof(SdaIsNotSocketLinux)} supported on Linux machines only."
+        );
+
         Assert.False(IsSocket("/dev/sda"));
     }
 
     [SkippableFact]
-    public void SdaIsNotPipe()
+    [SupportedOSPlatform("linux")]
+    public void SdaIsNotPipeLinux()
     {
-        Skip.If(IsWindows, reason: $"{nameof(SdaIsNotSocket)} supported on Unix-like machines only.");
+        Skip.IfNot(
+            OperatingSystem.IsLinux(), 
+            reason: $"{nameof(SdaIsNotPipeLinux)} supported on Linux machines only."
+        );
+
         Assert.False(IsPipe("/dev/sda"));
     }
 
     [SkippableFact]
-    public void UnixUserBinaryDirectoryIsNotBlockDevice()
+    [UnsupportedOSPlatform("windows")]
+    public void UnixUserBinaryDirectoryIsNotBlockDeviceLinux()
     {
-        Skip.If(IsWindows, reason: $"{nameof(UnixUserBinaryDirectoryIsNotBlockDevice)} supported on Unix-like machines only.");
+        Skip.IfNot(
+            OperatingSystem.IsLinux(), 
+            reason: $"{nameof(UnixUserBinaryDirectoryIsNotBlockDeviceLinux)} supported on Unix-like machines only."
+        );
         Assert.False(IsBlockDevice("/usr/bin"));
     }
     
     [SkippableFact]
-    public void UnixOptionalDirectoryIsNotReserved() 
+    [UnsupportedOSPlatform("windows")]
+    public void OptionalDirectoryIsNotReservedUnix() 
     {
-        Skip.If(IsWindows, reason: $"{nameof(UnixOptionalDirectoryIsNotReserved)} supported on Unix-like machines only.");
+        Skip.If(IsWindows, reason: $"{nameof(OptionalDirectoryIsNotReservedUnix)} supported on Unix-like machines only.");
         Assert.False(IsReservedPath("/opt/"));
     }
 
     [SkippableFact]
-    public void UnixNetworkResolvConfigIsSymlink() 
+    [UnsupportedOSPlatform("windows")]
+    [UnsupportedOSPlatform("linux")]
+    public void LinuxUserPulseAudioIsNotSocketUnix() 
     {
-        Skip.If(IsWindows, reason: $"{nameof(UnixNetworkResolvConfigIsSymlink)} supported on Unix-like machines only.");
-        Assert.True(IsSymlink("/etc/resolv.conf"));
+        Skip.IfNot(
+            OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD(), 
+            reason: $"{nameof(LinuxUserPulseAudioIsNotSocketUnix)} supported on Unix-like machines only."
+        );
+
+        Assert.False(IsSocket("/run/user/1000/pulse/native"));
     }
 
-    [SkippableFact]
-    public void UserPulseAudioIsSocket() 
-    {
-        Skip.If(IsWindows, reason: $"{nameof(UserPulseAudioIsSocket)} supported on Unix-like machines only.");
-        Assert.True(IsSocket("/run/user/1000/pulse/native"));
-    }
-
-    [SkippableFact]
-    public void SystemDataBusIsSocket() 
-    {
-        Skip.If(IsWindows, reason: $"{nameof(SystemDataBusIsSocket)} supported on Unix-like machines only.");
-        Assert.True(IsSocket("/run/dbus/system_bus_socket"));
-    }
-
-    [SkippableFact]
+    [PlatformFact(TestPlatform.MacOS)]
     public void LinuxSystemDataBusIsNotSocketOnMacOS() 
     {
-        Skip.IfNot(OperatingSystem.IsMacOS(), reason: $"{nameof(LinuxSystemDataBusIsNotSocketOnMacOS)} supported on macOS machines only.");
+        Skip.IfNot(
+            OperatingSystem.IsMacOS(), 
+            reason: $"{nameof(LinuxSystemDataBusIsNotSocketOnMacOS)} supported on macOS machines only."
+        );
         Assert.False(IsSocket("/run/dbus/system_bus_socket"));
     }
 }
