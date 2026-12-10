@@ -74,16 +74,71 @@ internal sealed class ScratchSpace : IDisposable
     public string RootDirectory { get; } =
         Directory.CreateDirectory(
             Path.Combine(
-                Path.GetTempPath(), 
+                GetRootScratchDirectoryPath(), 
                 "safepath-scratch-" + Guid.NewGuid().ToString("N")
             )
         ).FullName;
+ 
+    /// <summary> Resolves the parent directory where scratch spaces will be created during test execution. </summary>
+    /// <remarks>
+    /// <b>Unix-like:</b>
+    /// <list type="bullet">
+    /// <item><c>Path.GetTempPath()</c> is passed to <see cref="FindUserWritableRoot"/> which in turn calls itself recursively until the path is guaranteed not to be a symbolic link. </item><br/>
+    /// <b>Linux/Windows:</b>
+    /// <item><c>Path.GetTempPath()</c> is called directly.</item>
+    /// </list>
+    /// </remarks>
+    /// <returns>A parent directory. </returns>
+    private static string GetRootScratchDirectoryPath()
+    {
+        var tempPath = Path.GetTempPath();
+
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsFreeBSD()) { return tempPath; }
+ 
+        return FindUserWritableRoot(tempPath, currentDepth: 0);
+    }
+ 
+    /// <summary> 
+    /// Iterates through each child segment of <paramref name="path"/>, starting at its root. <br/>
+    /// If a child segment is a symbolic link, a recursive call is made, with <paramref name="currentDepth" incremented by 1. 
+    /// </summary>
+    /// <param name="path">The path whose parent segments will be probed.</param>
+    /// <param name="currentDepth">The current recursion depth; If this reaches 20, an <see cref="IOException"/> is thrown.</param>
+    /// <returns>An absolute path that contains no symlinked parents.</returns>
+    /// <exception cref="IOException"/>
+    private static string FindUserWritableRoot(string path, int currentDepth)
+    {
+        if (currentDepth > 20) { 
+            throw new IOException($"SafePath.Tests.ScratchSpace.ResolveSymlinkedParents, only supports a depth of 20, for symbolic link resolution."); 
+        }
+ 
+        var fullPath = Path.GetFullPath(path);
+        var rootDirectory = Path.GetPathRoot(fullPath)!;
+
+        // This loop will continue until rootDirectory is guaranteed to not be a symlinked directory.
+        foreach (var childSegment in fullPath[rootDirectory.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var childPath = Path.Combine(rootDirectory, childSegment);
+ 
+            // Directory.ResolveLinkTarget will return null, if a symbolic link is not present in childPath.
+            // .NET automatically converts relative targets to their absolute paths.
+            var target = Directory.ResolveLinkTarget(childPath, returnFinalTarget: true);
+
+            // If the resolved target is inside a symlinked directory, the target is resolved again using its full path.
+            // This ensures the returned rootDirectory will NOT be a symbolic link.
+            rootDirectory = target is null ? childPath : 
+                            FindUserWritableRoot(target.FullName, currentDepth + 1);
+        }
+ 
+        return rootDirectory;
+    }
+ 
 
     /// <summary> Creates <paramref name="fileName"/> inside <see cref="RootDirectory"/>. </summary>
     /// <param name="fileName">The filename to create.</param>
     /// <param name="content">The contents to be written to <paramref name="fileName"/></param>
     /// <returns>The absolute path of the newly created file, or <c>null</c> if an exception occurs.</returns>
-    public string? CreateFile(string fileName, string content = "thisisadummyfilewithsomerandomcontentmybrainthoughtof.")
+    public string? CreateFile(string fileName, string content = "this-is-a-dummy-file-my-brain-thought-of.")
     {
 
         var fullPath = Path.Combine(RootDirectory, fileName);
