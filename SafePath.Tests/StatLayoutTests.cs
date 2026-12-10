@@ -18,10 +18,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using System.Text;
 using Xunit;
 using static SafePath.Library;
 
@@ -259,7 +257,7 @@ public sealed class StatLayoutTests
     /// This test ensures that <c>statx(2)</c> on Linux returns <c>stx_mode</c> as a <c>UInt16</c> at offsets <c>28</c> and <c>29</c> on X64 and ARM64. 
     /// </remarks>
     [Fact]
-    public void Linux_Statx_DecodesModeAndInode()
+    public void Statx_DecodesModeAndInode()
     {
         var modeTest = (ushort)(S_IFIFO | OWNER_READ_OTHERS_NONE);
         var buffer = BuildTestBuffer(LinuxLayout, modeTest, ExampleDev, ExampleIno);
@@ -311,14 +309,10 @@ public sealed class StatLayoutTests
     /// </summary>
     /// <remarks><see cref="GetFinalPathNameByHandleNativeWindows"/> adds a device namespace prefix, that .
     /// </summary>
-    [SkippableFact]
+    [PlatformFact(TestPlatform.Windows)]
     [SupportedOSPlatform("windows")]
     public void SanitizeFinalPath_StripsDeviceNamespacePrefixes()
     {
-        Skip.IfNot(
-            OperatingSystem.IsWindows(), 
-            $"Device namespace prefixes only apply to Windows hosts, the current host is {RuntimeInformation.OSDescription}"
-        );
 
         // The keys are unsanitized paths, and the values are their expected post-sanitization results.
         var paths = new Dictionary<string, string>()

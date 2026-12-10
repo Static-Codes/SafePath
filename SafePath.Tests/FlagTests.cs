@@ -28,16 +28,9 @@ using static SafePath.Library;
 public class FlagTests
 {
     
-    [SkippableFact]
-    [UnsupportedOSPlatform("windows")] 
+    [PlatformFact(TestPlatform.FreeBSD | TestPlatform.MacOS)]
     public void UserBinaryDirectoryIsNotFileOrSymlink_Unix()
     {
-        Skip.If(
-            OperatingSystem.IsWindows(), 
-            reason: $"{nameof(UserBinaryDirectoryIsNotFileOrSymlink_Unix)} supported on Unix Machines only."
-        );
-        
-
         var path = "/usr/bin";
         var flags = ValidationFlags.IsNotFile | ValidationFlags.IsNotSymlink;
         var result = Validate(path, flags);
@@ -52,15 +45,9 @@ public class FlagTests
         }
     }
 
-    [SkippableFact] 
-    [UnsupportedOSPlatform("windows")]
+    [PlatformFact(TestPlatform.FreeBSD | TestPlatform.MacOS)]
     public void UserBinaryDirectory_IsADirectoryAndIsReserved_Unix()
     {
-        Skip.If(
-            OperatingSystem.IsWindows(), 
-            reason: $"{nameof(UserBinaryDirectory_IsADirectoryAndIsReserved_Unix)} supported on Unix Machines only."
-        );
-        
         var path = "/usr/bin";
         var flags = ValidationFlags.IsDirectory | ValidationFlags.IsReserved;
         var result = Validate(path, flags);
@@ -94,11 +81,10 @@ public class FlagTests
 
 
     [PlatformFact(TestPlatform.MacOS)]
-    public void PulseAudioIsNotSocketMacOS()
+    public void PulseAudioIsNotSocketAndIsReserved_MacOS()
     {
-        Skip.IfNot(OperatingSystem.IsMacOS(), reason: $"{nameof(PulseAudioIsNotSocketMacOS)} supported on Linux Machines only.");
-        var path = "/usr/bin";
-        var flags = ValidationFlags.IsNotSocket;
+        var path = "/run/user/1000/pulse/native";
+        var flags = ValidationFlags.IsNotSocket | ValidationFlags.IsReserved;
         var result = Validate(path, flags);
         try {
             Assert.True(result.IsValid);
