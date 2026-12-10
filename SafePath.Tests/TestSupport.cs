@@ -26,36 +26,38 @@ using Xunit;
 namespace SafePath.Tests;
 
 /// <summary> Represents supported hosts that a <see cref="PlatformFactAttribute"/> may target. </summary>
+[Flags]
 public enum TestPlatform
 {
-    /// <summary> Any Linux distro supported by .NET 10 (glibc 2.2.8+ or musl 1.2.5+). </summary>
-    Linux,
+    /// <summary> Any Linux distro supported by .NET 10 (glibc 2.2.8+ or musl 1.2.5+). [ARM64/X64]</summary>
+    Linux = 1 << 0,
 
-    /// <summary> macOS 12+. </summary>
-    MacOS,
+    /// <summary> macOS 12+. [ARM64/X64] </summary>
+    MacOS = 1 << 1,
 
-    /// <summary> FreeBSD 12+. </summary>
-    FreeBSD,
+    /// <summary> FreeBSD 12+. [ARM64/X64] </summary>
+    FreeBSD = 1 << 2,
+    
+    /// <summary> Windows 10/11. [X64 Only] </summary>
+    Windows = 1 << 3,
 }
 
 /// <summary> An extension of <see cref="FactAttribute"/> that includes compile-time platform checks. (Decorated via <c>[PlatformFact]</c>)  </summary> 
 /// <remarks> 
-/// <c>[PlatformFact(TestPlatform.X)]</c> will act as a <c>[SkippableFact]</c> if a decorated test doesn't support the current host at runtime. 
+/// <c>[PlatformFact(TestPlatform.X)]</c> will act as a <c>[SkippableFact]</c> if a decorated test doesn't support the current host at runtime.<br/>
+/// <c>[PlatformFact(TestPlatform.X | TestPlatform.Y)]</c> is also supported. 
 /// </remarks>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class PlatformFactAttribute : FactAttribute
 {
     /// <summary> Skips the test if the host does not match <c>platform</c>. </summary>
-    /// <param name="platform">The only platform this test is allowed to run on.</param>
+    /// <param name="platform">The only platform(s) this test is allowed to run on.</param>
     public PlatformFactAttribute(TestPlatform platform)
     {
-        var matches = platform switch
-        {
-            TestPlatform.Linux => OperatingSystem.IsLinux(),
-            TestPlatform.MacOS => OperatingSystem.IsMacOS(),
-            TestPlatform.FreeBSD => OperatingSystem.IsFreeBSD(),
-            _ => false,
-        };
+        var matches =
+            (platform.HasFlag(TestPlatform.Linux) && OperatingSystem.IsLinux()) ||
+            (platform.HasFlag(TestPlatform.MacOS) && OperatingSystem.IsMacOS()) ||
+            (platform.HasFlag(TestPlatform.FreeBSD) && OperatingSystem.IsFreeBSD());
 
         if (!matches) { 
             Skip = $"This test requires {platform}, but the current host is {RuntimeInformation.OSDescription}"; 
@@ -70,7 +72,14 @@ public sealed class PlatformFactAttribute : FactAttribute
 /// </summary>
 internal sealed class ScratchSpace : IDisposable
 {
-    /// <summary> The absolute path of the scratch directory. </summary>
+    /// <summary> The absolute path of the scratch directory, that is guaranteed to be user-writable, regardless of host platform. </summary>
+    /// <remarks> 
+    /// As of SafePath v0.1.1.0-prelease, the following tests ensure that no behavioral regressions are pushed to origin:
+    /// <list type="bullet">
+    /// <item><see cref="LiveChecks.ScratchSpaceIsUserWritable"/></item>
+    /// <item><see cref="LiveChecks.ScratchSpaceFilesAreProperlyClassified"/></item>
+    /// </list>
+    /// </remarks> 
     public string RootDirectory { get; } =
         Directory.CreateDirectory(
             Path.Combine(
