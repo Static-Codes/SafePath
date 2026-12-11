@@ -48,7 +48,7 @@ public enum TestPlatform
 /// <c>[PlatformFact(TestPlatform.X | TestPlatform.Y)]</c> is also supported. 
 /// </remarks>
 [AttributeUsage(AttributeTargets.Method)]
-public sealed class PlatformFactAttribute : FactAttribute
+public sealed class PlatformFactAttribute : SkippableFactAttribute
 {
     /// <summary> Skips the test if the host does not match <c>platform</c>. </summary>
     /// <param name="platform">The only platform(s) this test is allowed to run on.</param>
