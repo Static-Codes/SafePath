@@ -99,17 +99,16 @@ public class NegativeTests
         Assert.False(IsReservedPath("/opt/"));
     }
 
-    [SkippableFact]
-    [UnsupportedOSPlatform("windows")]
-    [UnsupportedOSPlatform("linux")]
-    public void LinuxUserPulseAudioIsNotSocketUnix() 
+    [PlatformFact(TestPlatform.MacOS)]
+    public void LinuxUserPulseAudioIsNotSocketMacOS() 
     {
-        Skip.IfNot(
-            OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD(), 
-            reason: $"{nameof(LinuxUserPulseAudioIsNotSocketUnix)} supported on Unix-like machines only."
-        );
-
         Assert.False(IsSocket("/run/user/1000/pulse/native"));
+    }
+
+    [PlatformFact(TestPlatform.FreeBSD)]
+    public void UnixNetworkResolvConfigIsNotSymlink_FreeBSD() 
+    {
+        Assert.False(IsSymlink("/etc/resolv.conf"));
     }
 
     [PlatformFact(TestPlatform.MacOS)]

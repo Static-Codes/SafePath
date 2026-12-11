@@ -58,10 +58,9 @@ public class PositiveTests
         Assert.True(IsSymlink("/etc/localtime"));
     }
 
-    [SkippableFact]
-    public void UnixNetworkResolvConfigIsSymlink() 
+    [PlatformFact(TestPlatform.Linux | TestPlatform.MacOS)]
+    public void UnixNetworkResolvConfigIsSymlink_Linux_MacOS() 
     {
-        Skip.If(IsWindows, reason: $"{nameof(UnixNetworkResolvConfigIsSymlink)} supported on Unix-like machines only.");
         Assert.True(IsSymlink("/etc/resolv.conf"));
     }
 
