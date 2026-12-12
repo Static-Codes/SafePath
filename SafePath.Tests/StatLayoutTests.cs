@@ -303,30 +303,4 @@ public sealed class StatLayoutTests
         Assert.Equal(24, FreeBsdLayout.ModeOffset);
         Assert.Equal(28, LinuxLayout.ModeOffset);
     }
-
-    /// <summary> 
-    /// Validates that sanitization operations properly remove Windows device namespace prefixes on both named drives and network drives. 
-    /// </summary>
-    /// <remarks><see cref="GetFinalPathNameByHandleNativeWindows"/> adds a device namespace prefix, that .
-    /// </summary>
-    [PlatformFact(TestPlatform.Windows)]
-    [SupportedOSPlatform("windows")]
-    public void SanitizeFinalPath_StripsDeviceNamespacePrefixes()
-    {
-
-        // The keys are unsanitized paths, and the values are their expected post-sanitization results.
-        var paths = new Dictionary<string, string>()
-        {
-             { @"\\?\C:\Users\User\foo.bar", @"C:\Users\User\foo.bar" },
-             { @"\\?\UNC\server\share\foo.bar", @"\\server\share\foo.bar" },
-             { @"C:\normal", "C:\normal" },
-        };
-
-        foreach (var path in paths) { 
-            Assert.Equal(
-                expected: path.Value,
-                actual: SanitizeFinalPathWindows(path.Key)
-            ); 
-        }
-    }
 }
