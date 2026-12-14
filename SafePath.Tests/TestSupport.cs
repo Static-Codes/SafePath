@@ -22,48 +22,217 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Xunit;
+using Xunit.Abstractions;
+using Xunit.Sdk;
 
 namespace SafePath.Tests;
 
+/// TODO: Fold out each platform into their supported architectures; i.e, Windows_X64, MacOS_ARM64, etc.
 /// <summary> Represents supported hosts that a <see cref="PlatformFactAttribute"/> may target. </summary>
 [Flags]
 public enum TestPlatform
 {
-    /// <summary> Any Linux distro supported by .NET 10 (glibc 2.2.8+ or musl 1.2.5+). [ARM64/X64]</summary>
-    Linux = 1 << 0,
-
+    /// <summary> Windows 10/11. [X64 Only] </summary>
+    Windows = 1 << 0,
+    
     /// <summary> macOS 12+. [ARM64/X64] </summary>
     MacOS = 1 << 1,
 
-    /// <summary> FreeBSD 12+. [ARM64/X64] </summary>
-    FreeBSD = 1 << 2,
+    /// <summary> Any Linux distro supported by .NET 10 (glibc 2.2.8+ or musl 1.2.5+). [ARM64/X64]</summary>
+    Linux = 1 << 2,
     
-    /// <summary> Windows 10/11. [X64 Only] </summary>
-    Windows = 1 << 3,
+    /// <summary> FreeBSD 12+. [ARM64/X64] </summary>
+    FreeBSD = 1 << 3,
 }
 
-/// <summary> An extension of <see cref="FactAttribute"/> that includes compile-time platform checks. (Decorated via <c>[PlatformFact]</c>)  </summary> 
+
+/// <summary> An extension of <see cref="FactAttribute"/> that includes compile-time platform checks, and <c>Skip.If/SkipIfNot</c>. </summary> 
 /// <remarks> 
 /// <c>[PlatformFact(TestPlatform.X)]</c> will act as a <c>[SkippableFact]</c> if a decorated test doesn't support the current host at runtime.<br/>
 /// <c>[PlatformFact(TestPlatform.X | TestPlatform.Y)]</c> is also supported. 
 /// </remarks>
+[XunitTestCaseDiscoverer("SafePath.Tests.PlatformFactDiscoverer", "SafePath.Tests")]
 [AttributeUsage(AttributeTargets.Method)]
-public sealed class PlatformFactAttribute : SkippableFactAttribute
+public sealed class PlatformFactAttribute(TestPlatform platform) : FactAttribute
 {
-    /// <summary> Skips the test if the host does not match <c>platform</c>. </summary>
-    /// <param name="platform">The only platform(s) this test is allowed to run on.</param>
-    public PlatformFactAttribute(TestPlatform platform)
-    {
-        var matches =
-            (platform.HasFlag(TestPlatform.Linux) && OperatingSystem.IsLinux()) ||
-            (platform.HasFlag(TestPlatform.MacOS) && OperatingSystem.IsMacOS()) ||
-            (platform.HasFlag(TestPlatform.FreeBSD) && OperatingSystem.IsFreeBSD());
+    public TestPlatform Platform { get; } = platform;
+}
 
-        if (!matches) { 
-            Skip = $"This test requires {platform}, but the current host is {RuntimeInformation.OSDescription}"; 
+/// <summary>
+/// A sealed implementation of <see cref="IXunitTestCaseDiscoverer"/> utilized by <see cref="PlatformFactAttribute"/> to determine (prior to runtime), if the current test is supported by the current host. <br/>
+/// 
+/// Xunit locates this class through the <see cref="XunitTestCaseDiscovererAttribute"/> decorating <see cref="PlatformFactAttribute"/>.
+/// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item>If any of the requested <see cref="TestPlatform"/> flags matches the current host, a <see cref="SkippableFactTestCase"/> is returned, and the test is ran with <c>Skip.If/Skip.IfNot</c> remaining accessible from inside the test's body declaration.
+/// </item>
+/// <item>
+/// If none of the requested flags matches the current host, a <see cref="PlatformSkippedTestCase"/> is returned, and the test is reported as skipped.
+/// </item>
+/// </list>
+/// </remarks>
+/// <param name="messageSink">Xunit provides a message sink for diagnostic purposes, this is passed to every test, regardless of host.</param>
+public sealed class PlatformFactDiscoverer(IMessageSink messageSink) : IXunitTestCaseDiscoverer
+{
+    // Avoiding a TOCTOU race condition that was present when referencing messageSink directly.
+    private readonly IMessageSink _messageSink = messageSink;
+
+    /// <summary>
+    /// Invokes <see cref="IsCurrentHostInPlatform"/> to determine if the current host matches the provided <see cref="TestPlatform"/>(s).
+    /// </summary>
+    /// <remarks>
+    /// This is called by Xunit on every test that is decorated with <see cref="PlatformFactAttribute"/>.<br/>
+    /// <see cref="PlatformFactAttribute"/> supports the following formats:
+    /// <list type="bullet"/>
+    /// <item><c>[PlatformFactAttribute(TestPlatform.X)]</c> for a single platform.</item>
+    /// <item><c>[PlatformFactAttribute(TestPlatform.X | TestPlatform.Y)]</c> for multiples platforms (notice the bitwise or operator). </item>
+    /// </remarks>
+    /// <param name="discoveryOptions">Supplied by Xunit during a session, responsible for resolving the test cases' method display settings.</param>
+    /// <param name="testMethod">
+    /// The test that xUnit will run on the <see cref="TestPlatform"/> defined in <see cref="PlatformFactAttribute"/>.</param>
+    /// <param name="factAttribute">The <see cref="PlatformFactAttribute"/> decorating <paramref name="testMethod"/>.</param>
+    /// <returns> 
+    /// If <see cref="IsCurrentHostInPlatform"/> returns true, a <see cref="SkippableFactTestCase"/> is returned, otherwise a <see cref="PlatformSkippedTestCase"/>
+    /// </returns>
+    public IEnumerable<IXunitTestCase> Discover(ITestFrameworkDiscoveryOptions discoveryOptions, ITestMethod testMethod, IAttributeInfo factAttribute)
+    {   
+        // Roslyn will produce a binary (portable IL assembly) with TestPlatform flags being evaluated and folded into a single value at compile time.
+        // This value is stored in the metadata of the [PlatformFact] decorator, and evaluated using IsCurrentHostInPlatform at runtime.
+        var platform = (TestPlatform)factAttribute.GetConstructorArguments().Single();
+                                                  
+        var defaultMethodDisplay = discoveryOptions.MethodDisplayOrDefault();
+        var defaultMethodDisplayOptions = discoveryOptions.MethodDisplayOptionsOrDefault();
+
+        if (!IsCurrentHostInPlatform(platform))
+        {
+            // Since Xunit requires Discover to return an IEnumerable (which is an iterable), yield is required to avoid CS1622:
+            //
+            // Cannot return a value from an iterator. 
+            // Use the yield return statement to return a value, or yield break to end the iteration.
+            yield return new PlatformSkippedTestCase(
+                _messageSink,
+                defaultMethodDisplay,
+                defaultMethodDisplayOptions,
+                testMethod,
+                $"This test requires {platform}, but the current host is {RuntimeInformation.OSDescription}."
+            );
+
+            // Ending execution to avoid a SkippableFactTestCase being added to the returned IEnumerable.
+            yield break;
         }
+
+        // If the host does match atleast one of the TestPlatform(s) provided, the test runs as intended.
+        yield return new SkippableFactTestCase(
+            [typeof(Xunit.SkipException).FullName!],
+            _messageSink,
+            defaultMethodDisplay,
+            defaultMethodDisplayOptions,
+            testMethod
+        );
+    }
+
+    /// <summary> 
+    /// Determines whether any <see cref="TestPlatform"/>(s) in <paramref name="platform"/> match the current host running the unit tests. 
+    /// </summary>
+    /// <remarks>
+    /// Each <see cref="TestPlatform"/> flag is checked via a call to their associated BCL <see cref="OperatingSystem"/> function.
+    /// <list type="bullet">
+    /// <item><see cref="TestPlatform.Linux"/> → <see cref="OperatingSystem.IsLinux"/></item>
+    /// <item><see cref="TestPlatform.MacOS"/> → <see cref="OperatingSystem.IsMacOS"/></item>
+    /// <item><see cref="TestPlatform.FreeBSD"/> → <see cref="OperatingSystem.IsFreeBSD"/></item>
+    /// <item><see cref="TestPlatform.Windows"/> → <see cref="OperatingSystem.IsWindows"/></item>
+    /// </list>
+    /// </remarks>
+    /// <param name="platform">
+    /// The value that was evaluated at compile-time from the <see cref="TestPlatform"/>(s) passed to <see cref="PlatformFactAttribute"/>.
+    /// </param>
+    /// <returns><c>true</c> if one flag matches the current host, otherwise <c>false</c>.</returns>
+    private static bool IsCurrentHostInPlatform(TestPlatform platform)
+    {
+        // TODO: Uncomment this once the TODO on L30 is addressed on all test cases.
+        // return  (platform.HasFlag(TestPlatform.Linux_X64)    && OperatingSystem.IsLinux() 
+        //                                                      && RuntimeInformation.OSArchitecture is Architecture.X64) ||
+        
+        //         (platform.HasFlag(TestPlatform.Linux_ARM64)  && OperatingSystem.IsLinux() 
+        //                                                      && RuntimeInformation.OSArchitecture is Architecture.Arm64) ||
+
+                
+        //         (platform.HasFlag(TestPlatform.MacOS_ARM64)  && OperatingSystem.IsMacOSVersionAtLeast(12) 
+        //                                                      && RuntimeInformation.OSArchitecture is Architecture.Arm64) ||
+
+        //         (platform.HasFlag(TestPlatform.MacOS_X64)    && OperatingSystem.IsMacOSVersionAtLeast(12) 
+        //                                                      && RuntimeInformation.OSArchitecture is Architecture.X64) ||
+
+        //        (platform.HasFlag(TestPlatform.FreeBSD_X64)   && OperatingSystem.IsFreeBSDVersionAtLeast(12) 
+        //                                                      && RuntimeInformation.OSArchitecture is Architecture.X64) ||
+                
+        //        (platform.HasFlag(TestPlatform.FreeBSD_ARM64) && OperatingSystem.IsFreeBSDVersionAtLeast(12) 
+        //                                                     && RuntimeInformation.OSArchitecture is Architecture.Arm64) ||
+
+        //        (platform.HasFlag(TestPlatform.Windows_X64)  && OperatingSystem.IsWindowsVersionAtLeast(10) 
+        //                                                     && RuntimeInformation.OSArchitecture is Architecture.X64);
+
+        return (platform.HasFlag(TestPlatform.Linux) && OperatingSystem.IsLinux())
+            || (platform.HasFlag(TestPlatform.MacOS) && OperatingSystem.IsMacOS())
+            || (platform.HasFlag(TestPlatform.FreeBSD) && OperatingSystem.IsFreeBSD())
+            || (platform.HasFlag(TestPlatform.Windows) && OperatingSystem.IsWindows());
     }
 }
+
+/// <summary>
+/// Represents an Xunit test case that will always report as skipped. <br/>
+/// Used by <see cref="PlatformFactDiscoverer"/> to indicate the <see cref="TestPlatform"/>(s) provided to a <see cref="PlatformFactAttribute"/> don't match the current host, so the test shouldn't run.
+/// </summary>
+internal sealed class PlatformSkippedTestCase : XunitTestCase
+{
+    [Obsolete(
+        message: "An XunitTestCase implementation does not allow an empty constructor in XUnit v2.X, for any reason.", 
+        error: true
+    )]
+    public PlatformSkippedTestCase() { }
+
+    // Avoiding a TOCTOU race condition that was present when referencing skipReason directly.
+    private string _skipReason = string.Empty;
+    
+    /// <summary> 
+    /// Creates an <see cref="XunitTestCase"/> for <paramref name="testMethod"/> that will report as skipped, citing <paramref name="skipReason"/>. 
+    /// </summary>
+    /// <param name="messageSink">Xunit provides a message sink for diagnostic purposes, this is passed to every test, regardless of host.</param>
+    /// <param name="defaultMethodDisplay">An enum member from <see cref="TestMethodDisplay"/> that will dictate the format of displayed tests.</param>
+    /// <param name="defaultMethodDisplayOptions">
+    /// A member <see cref="TestMethodDisplayOptions"/> defining any extra formatting options required (ontop of <paramref name="defaultMethodDisplay"/> 
+    /// </param>
+    /// <param name="testMethod">The test method being skipped.</param>
+    /// <param name="skipReason">The message runners display beside the skipped test, naming the required platform(s) and the current host.</param>
+    public PlatformSkippedTestCase(
+        IMessageSink messageSink,
+        TestMethodDisplay defaultMethodDisplay,
+        TestMethodDisplayOptions defaultMethodDisplayOptions,
+        ITestMethod testMethod,
+        string skipReason
+    ) : base(messageSink, defaultMethodDisplay, defaultMethodDisplayOptions, testMethod)
+    {
+        _skipReason = skipReason;
+        SkipReason = skipReason;
+    }
+
+    protected override string GetSkipReason(IAttributeInfo factAttribute) => _skipReason;
+
+    public override void Serialize(IXunitSerializationInfo data)
+    {
+        base.Serialize(data);
+        data.AddValue("PlatformSkipReason", _skipReason);
+    }
+
+    public override void Deserialize(IXunitSerializationInfo data)
+    {
+        _skipReason = data.GetValue<string>("PlatformSkipReason");
+        base.Deserialize(data);
+    }
+}
+
+
 
 /// <summary> 
 /// A simple wrapper around <c>IDisposable</c>. <br/>
@@ -74,17 +243,17 @@ internal sealed class ScratchSpace : IDisposable
 {
     /// <summary> The absolute path of the scratch directory, that is guaranteed to be user-writable, regardless of host platform. </summary>
     /// <remarks> 
-    /// As of SafePath v0.1.1.0-prelease, the following tests ensure that no behavioral regressions are pushed to origin:
+    /// As of SafePath v0.1.1.0, the following tests ensure that no behavioral regressions are pushed to origin:
     /// <list type="bullet">
-    /// <item><see cref="LiveChecks.ScratchSpaceIsUserWritable"/></item>
-    /// <item><see cref="LiveChecks.ScratchSpaceFilesAreProperlyClassified"/></item>
+    /// <item><see cref="LiveTests.ScratchSpace_Is_UserWritable"/></item>
+    /// <item><see cref="LiveTests.ScratchSpace_Files_Are_ProperlyClassified"/></item>
     /// </list>
     /// </remarks> 
     public string RootDirectory { get; } =
         Directory.CreateDirectory(
             Path.Combine(
                 GetRootScratchDirectoryPath(), 
-                "safepath-scratch-" + Guid.NewGuid().ToString("N")
+                "safepath-scratch-" + Guid.NewGuid().ToString("N")[..16]
             )
         ).FullName;
  
@@ -102,7 +271,8 @@ internal sealed class ScratchSpace : IDisposable
     {
         var tempPath = Path.GetTempPath();
 
-        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsFreeBSD()) { return tempPath; }
+        // Every Unix-like host resolves symlinked ancestors (macOS: /var -> /private/var, but a symlinked TMPDIR is possible anywhere).
+        if (OperatingSystem.IsWindows()) { return tempPath; }
  
         return FindUserWritableRoot(tempPath, currentDepth: 0);
     }
@@ -147,7 +317,7 @@ internal sealed class ScratchSpace : IDisposable
     /// <param name="fileName">The filename to create.</param>
     /// <param name="content">The contents to be written to <paramref name="fileName"/></param>
     /// <returns>The absolute path of the newly created file, or <c>null</c> if an exception occurs.</returns>
-    public string? CreateFile(string fileName, string content = "this-is-a-dummy-file-my-brain-thought-of.")
+    public string? CreateFile(string fileName, string? content = "this-is-a-dummy-file-my-brain-thought-of.")
     {
 
         var fullPath = Path.Combine(RootDirectory, fileName);
@@ -181,12 +351,44 @@ internal sealed class ScratchSpace : IDisposable
         }
     }
 
+    /// <summary> Creates <paramref name="directoryName"/> inside <see cref="RootDirectory"/>. </summary>
+    /// <param name="directoryName">The name of the directory that will be created.</param>
+    /// <param name="mode">The <see cref="UnixFileMode"> to assign to <paramref name="directoryName"/></param>
+    /// <returns>The absolute path of the newly created directory, or <c>null</c> if the directory already exists or an exception occurs.</returns>
+    public string? CreateDirectory(string directoryName, UnixFileMode mode = UnixFileMode.None)
+    {
+
+        var fullPath = Path.Combine(RootDirectory, directoryName);
+        
+        if (Path.Exists(fullPath)) {
+            Console.WriteLine($"A directory already exists at '{fullPath}'");
+            return null;
+        }
+
+        try {
+            if (OperatingSystem.IsWindows()) {
+                Directory.CreateDirectory(fullPath);
+            } else {
+                Directory.CreateDirectory(fullPath, mode);
+            }
+            return fullPath;
+        }
+
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Failed to create directory at '{fullPath}'");
+            Console.WriteLine($"[ERROR]: {ex}");
+            return null;
+        }
+    }
+
     /// <summary> Creates a named pipe inside <see cref="RootDirectory"/> at <paramref name="pipeName"/>. </summary>
     /// <param name="name">The named pipe's file name.</param>
     /// <returns>The absolute path of the newly created pipe on success, otherwise an <c>InvalidOperationException</c> is thrown.</returns>
     /// <exception cref="InvalidOperationException"/>
     [SupportedOSPlatform("freebsd")]
     [SupportedOSPlatform("osx")]
+    [SupportedOSPlatform("linux")]
     public string CreateNamedPipeUnix(string pipeName)
     {
         var path = Path.Combine(RootDirectory, pipeName);

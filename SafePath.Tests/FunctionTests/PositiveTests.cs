@@ -18,7 +18,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-
 using Xunit;
 using static SafePath.Library;
 
@@ -26,61 +25,57 @@ namespace SafePath.Tests.FunctionTests;
 
 public class PositiveTests
 {
-    private static readonly bool IsWindows = OperatingSystem.IsWindows();
-    [Fact]
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     public void SdaIsBlockDevice()
     {
         Assert.True(IsBlockDevice("/dev/sda"));
     }
 
-    [Fact]
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     public void BlockDeviceSdaIsReserved()
     {
         Assert.True(IsReservedPath("/dev/sda"));
     }
 
-    [Fact]
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     public void UnixUserBinaryDirectoryIsReserved()
     {
         Assert.True(IsReservedPath("/usr/bin"));
     }
 
-    [Fact]
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     public void UnixSystemBinaryDirectoryIsReserved()
     {
         Assert.True(IsReservedPath("/usr/sbin"));
     }
     
-    [SkippableFact]
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     public void SystemLocaltimeIsSymlink() 
     {
-        Skip.If(IsWindows, reason: $"{nameof(SystemLocaltimeIsSymlink)} supported on Unix-like machines only.");
         Assert.True(IsSymlink("/etc/localtime"));
     }
 
-    [PlatformFact(TestPlatform.Linux | TestPlatform.MacOS)]
-    public void UnixNetworkResolvConfigIsSymlink_Linux_MacOS() 
+    [PlatformFact(TestPlatform.MacOS)]
+    public void NetworkResolvConfigIsSymlink_MacOS() 
     {
         Assert.True(IsSymlink("/etc/resolv.conf"));
     }
 
-    [SkippableFact]
+    [PlatformFact(TestPlatform.Linux)]
     public void UserPulseAudioIsSocket_Linux() 
     {
-        Skip.IfNot(OperatingSystem.IsLinux(), reason: $"{nameof(UserPulseAudioIsSocket_Linux)} supported on Linux machines only.");
+        Skip.IfNot(Directory.Exists("/run/user"), reason: "Pulse audio is not running as a system process, skipping..");
         Assert.True(IsSocket("/run/user/1000/pulse/native"));
     }
 
-    [SkippableFact]
-    public void RunDirectoryIsReserved_Unix()
-    {
-        Skip.If(IsWindows, reason: $"{nameof(RunDirectoryIsReserved_Unix)} supported on Unix Machines only.");
+    [PlatformFact(TestPlatform.FreeBSD | TestPlatform.Linux | TestPlatform.MacOS)]
+    public void RunDirectoryIsReserved_Unix() {
+        Assert.True(IsReservedPath("/run"));
     }
 
-    [SkippableFact]
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     public void NonExistentUnixDevicePathIsBlockDevice()
     {
-        Skip.If(IsWindows, reason: $"{nameof(NonExistentUnixDevicePathIsBlockDevice)} supported on Unix-like machines only.");
         Assert.True(IsBlockDevice("/dev/sd9"));
     }
 }

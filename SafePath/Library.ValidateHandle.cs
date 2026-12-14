@@ -27,27 +27,29 @@ namespace SafePath;
 /// Extension functionality for <see cref="Library"/>.
 public static partial class Library
 {
-    /// <summary> Represents the result of a call to SafePath.OpenValidatedPath(); </summary>
+    /// <summary> Represents the result of a call to SafePath.ValidatePathHandle(); </summary>
     /// <remarks> 
     /// The caller inherits <c>Handle</c> when its non-null. <br/>
     /// Please ensure this record (or it's handle) are properly disposed of after execution. 
     /// </remarks>
-    /// <param name="ValidatedResult">
+    /// <param name="Validation">
     /// The result of the validation attempt. <br/>
     /// Note: <c>Validation.IsValid</c> is true ONLY if <c>Handle</c> is not null.
     /// </param>
     /// <param name="Handle">
     /// A handle associated with the object that was validated, or null if validation failed.
     /// </param>
-    public sealed record ValidatedOpenResult(PathValidationResult ValidatedResult, SafeFileHandle? Handle) : IDisposable
+    public sealed record ValidatedHandleResult(PathValidationResult Validation, SafeFileHandle? Handle) : IDisposable
     {
         /// <summary> Disposes the underlying handle, if present. </summary>
         public void Dispose() { Handle?.Dispose(); }
     }
 
-    /// <summary> Validates the provided <paramref name="path"/>, opens it, then verifies its handle is correct. </summary>
+    /// <summary> Classifies the provided <paramref name="path"/>, attempts to open it, then verifies its handle is correct. </summary>
     /// <remarks>
-    /// The result from <see cref="Validate"/> is a past snapshot, therefore it is entirely possible that the contents can be modified before it is re-opened. <br/><br/>
+    /// The result from <see cref="Validate"/> is a past representation, so its entirely possible that the contents were modified before it is re-opened. <br/><br/>
+    /// This function is a security-focused extension to <see cref="Validate"/>. 
+    /// It intends to provide irrefutable proof that the provided path, <b>was</b> and still <b>is</b> classified the same as declared by <see cref="Validate"/>. <br/><br/>
     /// 
     /// <b>Unix-Like:</b> <br/>
     /// Split into two categories:
@@ -56,7 +58,7 @@ public static partial class Library
     /// <item><b>Post-classification validation</b> using <c>lstat(2)</c> / <c>statx(2)</c> on the <c>SafeFileHandle</c> associated with the path.</item>
     /// <br/><br/>
     /// <b>Note:</b> Post-classification operations will fail if the filetype, device and inode don't match; 
-    /// this is checked by <see cref="HandleMatches"/> .<br/><br/>
+    /// this is checked by <see cref="SafeHandleMatchesFullPath"/>.<br/><br/>
     /// </list>
     /// 
     /// <b>Windows:</b> <br/>
@@ -68,10 +70,10 @@ public static partial class Library
     /// 
     /// 
     /// <b>Notes:</b> 
-    /// <item><c>OpenValidatedPath</c> follows symlinks because <c>File.OpenHandle</c> has no *NOFOLLOW FileOptions. </item>
+    /// <item><c>ValidatePathHandle</c> follows symlinks because <c>File.OpenHandle</c> has no *NOFOLLOW FileOptions. </item>
     /// <item>
-    /// To work around this, <see cref="HandleMatches"/> discards the path if it was swapped for a symlink 
-    /// between it's collection (<c>Validate()</c>) and opening via <c>OpenValidatedPath()</c>.
+    /// To work around this, <see cref="SafeHandleMatchesFullPath"/> discards the path if it was swapped for a symlink 
+    /// between it's collection (<c>Validate()</c>) and opening via <c>ValidatePathHandle()</c>.
     /// </item>
     /// </list>
     /// </remarks>
@@ -80,9 +82,9 @@ public static partial class Library
     /// <param name="access">The access requested on the handle, if not provided, defaults to read.</param>
     /// <param name="rejectSubscriptChars">
     /// Whether or not subscript characters should be rejected outright, with no exceptions; if not provided, defaults to <c>false</c>.</param>
-    /// <returns>A <see cref="ValidatedOpenResult"/>, whose handle is only set if every check passed.</returns>
+    /// <returns>A <see cref="ValidatedHandleResult"/>, whose handle is only set if every check passed.</returns>
     /// <exception cref="ArgumentException"></exception>
-    public static ValidatedOpenResult OpenValidatedPath(
+    public static ValidatedHandleResult ValidatePathHandle(
         string path, 
         ValidationFlags requested, 
         FileAccess access = FileAccess.Read, 
@@ -103,8 +105,8 @@ public static partial class Library
 
         TryGetFullPath(path, out string? fullPath);
 
-        var identified = Identify(path, fullPath, out var snapshot);
-        var failureReason = snapshot.FailureReason ?? Evaluate(requested, identified);
+        var identified = Identify(path, fullPath, out var identity);
+        var failureReason = identity.FailureReason ?? Evaluate(requested, identified);
 
         if (failureReason is not null) { 
             return FailedValidationResult(requested, identified, fullPath, failureReason); 
@@ -119,11 +121,11 @@ public static partial class Library
             ); 
         }
         
-        if (!snapshot.Exists) { return FailedValidationResult(requested, identified, fullPath, "the path does not exist"); }
+        if (!identity.Exists) { return FailedValidationResult(requested, identified, fullPath, "the path does not exist"); }
 
-        if (snapshot.IsSymlink || snapshot.FileType != UnixFileType.RegularFile)
+        if (identity.IsSymlink || identity.FileType != UnixFileType.RegularFile)
         {
-            var found = snapshot.IsSymlink ? "a symlink" : snapshot.FileType.ToString();
+            var found = identity.IsSymlink ? "a symlink" : identity.FileType.ToString();
             return FailedValidationResult(requested, identified, fullPath, $"only regular files can be opened, found {found}");
         }
 
@@ -137,19 +139,19 @@ public static partial class Library
                 share: FileShare.ReadWrite | FileShare.Delete, FileOptions.None
             );
 
-            if (!HandleMatches(handle, fullPath, snapshot))
+            if (!SafeHandleMatchesFullPath(handle, fullPath, identity))
             {
                 handle.Dispose();
                 var reason = "the path had changed between validation and opening; The handle was safely disposed";
                 return FailedValidationResult(requested, identified, fullPath, reason);
             }
 
-            return new ValidatedOpenResult(new PathValidationResult(true, requested, identified, fullPath, null), handle);
+            return new ValidatedHandleResult(new PathValidationResult(true, requested, identified, fullPath, null), handle);
         }
         catch (Exception ex)
         {
             #if DEBUG
-                Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(OpenValidatedPath)}(\"{path}\")");
+                Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(ValidatePathHandle)}(\"{path}\")");
                 Console.WriteLine($"[DEBUG]: Error: {ex}");
             #endif
 
@@ -158,16 +160,16 @@ public static partial class Library
         }
     }
 
-    /// <summary> Builds a <see cref="ValidatedOpenResult"/> object to gracefully handle failed validation attempts.</summary>
+    /// <summary> Builds a <see cref="ValidatedHandleResult"/> object to gracefully handle failed validation attempts.</summary>
     /// <remarks> This object will have a null handle, caller bewarned. </remarks>
     /// <param name="requested">The desired <c>ValidationFlags</c> to compare against the provided path.</param>
     /// <param name="identified">The <c>ValidationFlags</c> that apply to the provided path.</param>
     /// <param name="fullPath">The absolute path resolved by <c>Path.GetFullPath()</c>, or <c>null</c>.</param>
     /// <param name="reason">The reason the initial call was refused.</param>
-    /// <returns>A <see cref="ValidatedOpenResult"/> whose <c>Handle</c> is null.</returns>
-    private static ValidatedOpenResult FailedValidationResult(ValidationFlags requested, ValidationFlags identified, string? fullPath, string reason)
+    /// <returns>A <see cref="ValidatedHandleResult"/> whose <c>Handle</c> is null.</returns>
+    private static ValidatedHandleResult FailedValidationResult(ValidationFlags requested, ValidationFlags identified, string? fullPath, string reason)
     {
-        return new ValidatedOpenResult(
+        return new ValidatedHandleResult(
             new PathValidationResult(
                 IsValid: false, 
                 requested, 
@@ -200,10 +202,10 @@ public static partial class Library
     /// <item><b>Reference:</b> https://ss64.com/nt/subst.html</item>
     /// </list>
     /// </remarks>
-    /// <param name="handle">The <c>SafeFileHandle</c> that was just opened by <see cref="OpenValidatedPath"/>.</param>
-    /// <param name="fullPath">The absolute path that was opened by <see cref="OpenValidatedPath"/>.</param>
-    /// <param name="identity">The <see cref="PathIdentity"/> resolved before calling <see cref="OpenValidatedPath"/>.</param>
-    internal static bool HandleMatches(SafeFileHandle handle, string fullPath, PathIdentity identity)
+    /// <param name="handle">The <c>SafeFileHandle</c> that was just opened by <see cref="ValidatePathHandle"/>.</param>
+    /// <param name="fullPath">The absolute path that was opened by <see cref="ValidatePathHandle"/>.</param>
+    /// <param name="identity">The <see cref="PathIdentity"/> resolved before calling <see cref="ValidatePathHandle"/>.</param>
+    internal static bool SafeHandleMatchesFullPath(SafeFileHandle handle, string fullPath, PathIdentity identity)
     {
         // Checks that a newly opened handle's final path matches "fullPath".
         if (OperatingSystem.IsWindows())
@@ -259,7 +261,7 @@ public static partial class Library
     /// <b>macOS 12+ (ARM64 [Silicon]) &amp; FreeBSD 12+ (ARM64/X64):</b> <see cref="FStatNativeOtherUnix"/> <br/>
     /// <b>macOS (X64 [Intel]):</b> <c>fstat$INODE64</c>; for rationale see the XDoc comments on <see cref="FStatNativeIntelMac"/>. 
     /// </remarks>
-    /// <param name="handle">An open <c>SafeFileHandle</c> object associated with a <see cref="ValidatedOpenResult"/>.</param>
+    /// <param name="handle">An open <c>SafeFileHandle</c> object associated with a <see cref="ValidatedHandleResult"/>.</param>
     /// <param name="result">The fields decoded from the kernel; these are only valid if set to <c>0</c>.</param>
     /// <returns><c>0</c> on success, otherwise the error number of the failed call, or <c>-1</c> if the error number was not found.</returns>
     /// <exception cref="PlatformNotSupportedException"/>

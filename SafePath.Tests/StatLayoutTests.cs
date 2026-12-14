@@ -26,7 +26,7 @@ using static SafePath.Library;
 namespace SafePath.Tests;
 
 /// <summary>
-/// A managed replacement for the original sanity-check.c bundled with SafePath v0.1.0-prerelease. <br/>
+/// A managed replacement for the original sanity-check.c bundled with SafePath v0.1.0.0-prerelease. <br/>
 /// Used to validate <see cref="macOSLayout"/>, <see cref="FreeBsdLayout"/>, and <see cref="LinuxLayout"/> on any supported <see cref="TestPlatform"/>.    
 /// </summary>
 public sealed class StatLayoutTests
@@ -104,7 +104,7 @@ public sealed class StatLayoutTests
         Assert.Equal(UnixFileType.RegularFile, ToUnixFileType(st.st_mode));
     }
 
-    /// <summary> In SafePath v0.1.1.0-prerelease, <see cref="macOSLayout"/> incorrectly used the FreeBSD inode offset. <br/>
+    /// <summary> In SafePath v0.1.1.0, <see cref="macOSLayout"/> incorrectly used the FreeBSD inode offset. <br/>
     /// This would result in <c>st_mode</c> being incorrectly mapped to <c>st_rdev</c> on macOS. <br/>
     /// This test ensures no regression in offset behavior is pushed. </summary>
     [Fact]

@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
@@ -25,7 +26,7 @@ namespace SafePath;
 
 /// <summary> A lightweight cross-platform library for path classification and validation on Windows, macOS, Linux, and FreeBSD. </summary>
 /// <remarks> Extension functionality is bundled with <see cref="Library"/>; this logic exists at <c>SafePath.Library.Validated</c>. <br/>
-/// This design decision was put forth prior to the release of v0.1.1.0-prerelease.
+/// This design decision was put forth prior to the release of v0.1.1.0.
 /// </remarks>
 public static partial class Library
 {   
@@ -221,7 +222,7 @@ public static partial class Library
         // These symlinks would be incorrectly classified as reserved directories, despite "/private" itself not being reserved.
         // This had an unintended consequence on ScratchSpace.CreateFile(), which lead to the created file sharing this misclassification.
         // 
-        // As of SafePath v0.1.1.0-prerelease, "/var/folders/*" and "/private/tmp" are correctly identified with ValidationFlags.IsNotReserved
+        // As of SafePath v0.1.1.0, "/var/folders/*" and "/private/tmp" are correctly identified with ValidationFlags.IsNotReserved
         "/private/etc", "/private/var/run", "/private/var/db", "/private/var/root", "/private/var/vm",
     ];
 
@@ -246,7 +247,7 @@ public static partial class Library
      	'⁸', // U+2078
      	'₈', // U+2088
      	'⁹', // U+2079
-        '⁹', // U+2089 
+        '₉', // U+2089 
     ];
 
     /// <summary> Covers the system directories on the Windows boot drive. </summary>
@@ -305,7 +306,7 @@ public static partial class Library
         // In further unit testing:
         // - A negative ValidationFlags (IsNot*) returned UnixFileType.Unknown where UnixFileType.None was expected.
         // 
-        // As of SafePath v0.1.1.0-prelease this has been corrected.
+        // As of SafePath v0.1.1.0 this has been corrected.
         var failureString = result.FailureReason ?? Evaluate(requested, identified);
 
         return new PathValidationResult(failureString is null, requested, identified, fullPath, failureString);
@@ -317,8 +318,15 @@ public static partial class Library
     /// <param name="fullPath">The absolute path resolved by Path.GetFullPath()</param>
     /// <param name="result">A <see cref="PathIdentity"/> object returned by a call to <see cref="Identify"/>.</param>
     /// <returns>A collection of <c>ValidationFlags</c> that pertain to the provided path. </returns>
+    /// <exception cref="PathTooLongException"/>
     private static ValidationFlags Identify(string rawPath, string? fullPath, out PathIdentity result)
     {
+        if (rawPath.Length > PathLength.Max) {
+            throw new PathTooLongException(
+                $"The provided path is {rawPath.Length} characters; your current host's max is {PathLength.Max} characters"
+            );
+        }
+
         ValidationFlags identified = ValidationFlags.None;
 
         // Instantiates a PathIdentity object using the default value associated with each of the struct member's types.
@@ -346,7 +354,7 @@ public static partial class Library
             }
         }
 
-        // As of SafePath v0.1.1.0-prerelease: 
+        // As of SafePath v0.1.1.0: 
         // 
         // The result of a single identification call is shared across all checks against members of ValidationFlags
         // 
@@ -354,8 +362,9 @@ public static partial class Library
         // - TOCTOU by instantiating multiple FileInfo objects and then accessing them outside their defined scope.
         // Credit to https://github.com/Windows10CE for the analysis :)
 
+        var identity = GetPathIdentity(fullPath!);
 
-        result = ValidateParentsOfIdentity(GetPathIdentity(fullPath!));
+        result = ValidateParentsOfIdentity(identity);
 
         if (result.FailureReason is not null) { return identified; }
 
@@ -402,7 +411,7 @@ public static partial class Library
     /// <b>Windows:</b> Calls <c>File.GetAttributes()</c>. <br/>
     /// <b>Unix-Like:</b> Calls <c>lstat(2)</c>.<br/>
     /// <b>Linux</b>Calls <c>statx(2)</c>
-    /// As of SafePath v0.1.1.0-prerelease the following applies:
+    /// As of SafePath v0.1.1.0 the following applies:
     /// <list type="bullet">
     ///  
     /// <item> A non-existent path is not treated as an error (represented by -1), however, all other exit codes are. </item> 
@@ -521,6 +530,27 @@ public static partial class Library
     /// <c>true</c> if the parent directory being evaluated is non-null, non-empty, and does NOT equal <paramref name="root"/>, otherwise false. 
     /// </returns>
     private static bool IsValidParent(string? parent, string? root) => !string.IsNullOrEmpty(parent) && !string.Equals(parent, root, StringComparison.Ordinal);
+
+    /// <summary>
+    /// On Windows machines, this returns false. <br/>
+    /// On Unix/Linux machines: <br/>
+    /// <paramref name="path"/> is passed to <see cref="UnixDomainSocketEndPoint"/> to test its bindability.
+    /// </summary>
+    /// <param name="path">The path to test via a guarded initialization to <see cref="UnixDomainSocketEndPoint"/></param>
+    /// <returns><c>true</c> if the path is bindable, otherwise <c>false</c>.</returns>
+    internal static bool CanBindUnixSocket(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        if (OperatingSystem.IsWindows()) { return false; }
+
+        try
+        {
+            _ = new UnixDomainSocketEndPoint(path);
+            return true;
+        }
+        catch (ArgumentOutOfRangeException) { return false; }
+    }
     
     /// <summary>
     /// If <paramref name="identity"/> is not a symlink and it did not set a <c>FailureReason</c>, its parent(s) are recursively walked and validated.
@@ -631,7 +661,7 @@ public static partial class Library
         bool hasPositive = identified.HasFlag(condition.Positive);
 
         // Ensuring only ValidationFlags that were requested are checked. 
-        // This check was not present in SafePath v0.1.1.0-prerelease.
+        // This check was not present in SafePath v0.1.1.0.
         // This lead to unintended behavior where every call would fail when a machine did not support a given condition.
         if (!wantsPositive && !wantsNegative) { return; }
 
@@ -780,14 +810,7 @@ public static partial class Library
             // If knownBlockDevice is set to true OR IsBlockDevice returns true, the provided path is rejected.
             if (knownBlockDevice ?? IsBlockDevice(fullPath!)) { return true; }
 
-            
-            // The following applies to macOS ONLY:
-            // - A macOS installation volume is not case sensitive; For example "/ETC" will map internally to "/etc".
-            //
-            // All other OSes ARE case sensitive.
-            var comparison = OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-
-            if (IsReservedUnixPath(fullPath!, comparison)) { return true; }
+            if (IsReservedUnixPath(fullPath!, StringComparison.Ordinal)) { return true; }
         }
         else {
             throw new PlatformNotSupportedException(string.Join(' ', [
@@ -897,14 +920,17 @@ public static partial class Library
         None, 
 
         /// <summary> A named pipe (FIFO => First In First Out) </summary>
-        Fifo, 
+        Fifo,
 
+
+#pragma warning disable CS1574 
+        // XML comment has cref attribute that could not be resolved
         /// <summary> A character device is defined as any input device that can recieve a character stream. </summary>
         /// <remarks> 
-        /// Unused by any callers, however, it is included to handle the following edge case: <br/>
-        /// LStat(2) may return S_IFCHR (0x2000), which if not handled, will incorrectly map to UnixFileType.Unknown.
+        /// Used by <see cref="SafePath.Tests.LiveTests.DevNullIsACharacterDevice"/>.
         /// </remarks>
         CharacterDevice,
+#pragma warning restore CS1574 // XML comment has cref attribute that could not be resolved
 
         /// <summary> A reference to a directory. </summary>
         Directory, 
@@ -977,7 +1003,7 @@ public static partial class Library
     }
 
     /// <summary> Maps the various type_t bits of a raw <c>st_mode</c> to a <see cref="UnixFileType"/> member. </summary>
-    /// <remarks> As of SafePath v0.1.1.0-prerelease this functionality was moved out of <c>GetUnixFileType</c>. <see cref="PathIdentity"/> now utilizes the same mapping function as SafePath's API. </remarks>
+    /// <remarks> As of SafePath v0.1.1.0 this functionality was moved out of <c>GetUnixFileType</c>. <see cref="PathIdentity"/> now utilizes the same mapping function as SafePath's API. </remarks>
     /// <param name="mode">The raw st_mode value from <c>lstat(2)/statx(2)</c>.</param>
     /// <returns>The appropriate <see cref="UnixFileType"/>, or <c>Unknown</c> if the type_t bits are not recognized.</returns>
     internal static UnixFileType ToUnixFileType(uint mode)
@@ -1041,7 +1067,7 @@ public static partial class Library
     /// <summary> A struct used for tracking the st_dev, st_ino, and st_mode bytes. </summary>
     
     /// <remarks>
-    /// As of SafePath v0.1.1.0-prerelease, this struct was broken off into <see cref="StatLayout"/>. <br/>
+    /// As of SafePath v0.1.1.0, this struct was broken off into <see cref="StatLayout"/>. <br/>
     /// Now stat fields on Linux are read from a buffer (provided by the kernel) using the offsets defined in the newly implemented <see cref="StatLayout"/>. <br/> 
     /// Previously an explicit layout was used for marshalling, however, this was extremely brittle, only supporting x86 glibc/musl. <br/>
     /// This API change allowed for the inclusion of glibc/musl support on ARM64 (aarch64). <br/>
@@ -1204,7 +1230,7 @@ public static partial class Library
     /// <returns>An int representing the exit code of the native <c>lstat/statx</c> calls. <br/>
     /// <c>0</c> on success or the error number associated with the failed call.
     /// </returns>
-    private static int LStatManaged(string path, out Stat result)
+    internal static int LStatManaged(string path, out Stat result)
     {
         // Instantiates a Stat struct using the default value associated with each of the member's types.
         result = default;
@@ -1295,7 +1321,7 @@ public static partial class Library
     /// docs: https://aquasecurity.github.io/tracee/v0.16/docs/events/builtin/syscalls/statx/#arguments
     /// </remarks>
     [LibraryImport("libc", EntryPoint = "statx", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial int StatxNativeLinux(int dirfd, string pathname, int flags, uint mask, [In, Out] byte[] buffer);
+    internal static partial int StatxNativeLinux(int dirfd, string pathname, int flags, uint mask, [In, Out] byte[] buffer);
 
     /// <summary> 
     /// A native lstat(2) call for:

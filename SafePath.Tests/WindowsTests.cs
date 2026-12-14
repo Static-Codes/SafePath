@@ -1,0 +1,310 @@
+// Copyright (c) 2026 Static Codes (git@staticcodes.dev)
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using Xunit;
+using static SafePath.Library;
+
+namespace SafePath.Tests;
+
+/// <summary> These tests cover Windows 10/11 on x64. </summary>
+public sealed class WindowsTests
+{
+    private static readonly string SystemRoot = Path.GetPathRoot(
+        Environment.GetFolderPath(Environment.SpecialFolder.System)
+    ) ?? @"C:\";
+
+    /// <summary> See comments on <see cref="LiveTests.ScratchSpace_Files_Are_ProperlyClassified"/>. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void ScratchSpaceFiles_Are_ProperlyClassified() => LiveTests.ScratchSpace_Files_Are_ProperlyClassified();
+
+    /// <summary> See comments on <see cref="LiveTests.ScratchSpace_Is_UserWritable"/>. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void ScratchSpace_Is_UserWritable() => LiveTests.ScratchSpace_Is_UserWritable();
+
+    /// <summary> See comments on <see cref="LiveTests.NonExistentPath_Is_StillValid"/>. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void MissingPath_Is_ValidInput() => LiveTests.NonExistentPath_Is_StillValid();
+
+    /// <summary> See comments on <see cref="LiveTests.ValidatePathHandle_Returns_Usable_Handle"/>. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void ValidatePathHandle_Returns_A_UsableHandle() => LiveTests.ValidatePathHandle_Returns_Usable_Handle();
+
+    /// <summary> See comments on <see cref="LiveTests.Symlinks_Are_ProperlyClassified"/>. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void Symlinks_Are_ProperlyClassified() => LiveTests.Symlinks_Are_ProperlyClassified();
+
+    /// <summary> See comments on <see cref="LiveTests.ValidatePathHandle_Refuses_A_Symlink"/>. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void ValidatePathHandle_Refuses_A_Symlink() => LiveTests.ValidatePathHandle_Refuses_A_Symlink();
+
+    /// <summary> Ensures case-insensitive system directories are reserved using both forward and back slashes as path separators. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void SystemDirectories_Are_Reserved()
+    {
+        Assert.True(IsReservedPath(SystemRoot + "Windows"));
+        Assert.True(IsReservedPath(SystemRoot + @"Windows\System32\drivers"));
+        Assert.True(IsReservedPath(SystemRoot + @"Program Files\Anything"));
+        Assert.True(IsReservedPath(SystemRoot + @"Program Files (x86)\Anything"));
+        Assert.True(IsReservedPath(SystemRoot + "ProgramData"));
+        Assert.True(IsReservedPath(SystemRoot + @"WINDOWS\system32"));
+        Assert.True(IsReservedPath(SystemRoot + "windows/System32"));
+    }
+
+    /// <summary> Reservation matching is based off whole path segments, not string prefixes. <br/>
+    /// This test guards against regression in the <see cref="ValidationFlags"/> <b>IsReserved</b>/<b>IsNotReserved</b></summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void Reserved_Lookalikes_Are_Not_Reserved()
+    {
+        Assert.False(IsReservedPath(SystemRoot + "WindowsApps"));
+        Assert.False(IsReservedPath(SystemRoot + "Windows.old"));
+        Assert.False(IsReservedPath(SystemRoot + @"Users\someone\Documents"));
+    }
+
+    /// <summary> Ensures <see cref="ScratchSpace"/> the current platform's temporary directory is not reserved. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void ScratchFile_Is_Not_Reserved_Windows()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("plain.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(file);
+
+        Assert.False(IsReservedPath(file));
+        Assert.True(Validate(file, ValidationFlags.IsFile | ValidationFlags.IsNotReserved).IsValid);
+    }
+
+    /// TODO: Create [PlatformSkippableTheory] using a similar approach to [PlatformFact].
+    /// <summary> Ensures all variations of Windows Device namespace prefixes are rejected. </summary>
+    [SkippableTheory]
+    [InlineData(@"\\.\PhysicalDrive0")]
+    [InlineData(@"\\?\C:\temp\file.txt")]
+    [InlineData("//./COM1")]
+    [InlineData("//?/C:/temp/file.txt")]
+    public void DeviceNamespaces_Are_Reserved(string path)
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows device namespaces only exist on Windows.");
+        Assert.True(IsReservedPath(path));
+    }
+
+    /// TODO: Create [PlatformSkippableTheory] using a similar approach to [PlatformFact].
+    /// <summary> Ensures DOS device names are reserved. </summary>
+    [SkippableTheory]
+    [InlineData(@"C:\work\CON")]
+    [InlineData(@"C:\work\con")]
+    [InlineData(@"C:\work\NUL.txt")]
+    [InlineData(@"C:\work\aux.tar.gz")]
+    [InlineData(@"C:\work\PRN")]
+    [InlineData(@"C:\work\COM1")]
+    [InlineData(@"C:\work\LPT9.log")]
+    [InlineData(@"C:\work\CON \file.txt")]
+    [InlineData(@"C:\CON\work\file.txt")]
+    public void Dos_DeviceNames_Are_Reserved(string path)
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "DOS device names only apply to Windows machines.");
+        Assert.True(IsReservedPath(path));
+    }
+
+    /// <summary> Ensures filenames that end with a device name are accepted as input. </summary>
+    [SkippableTheory]
+    [InlineData(@"C:\work\CONSOLE")]
+    [InlineData(@"C:\work\COM10")]
+    [InlineData(@"C:\work\NULL.txt")]
+    [InlineData(@"C:\work\PRNT")]
+    [InlineData(@"C:\work\AUXILIARY.dat")]
+    public void PathEndingWith_ReservedDeviceName_Is_Not_Reserved_Windows(string path)
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "DOS device names only apply to Windows machines.");
+        Assert.False(IsReservedPath(path));
+    }
+
+    # region Testing Unix-only functionality on Windows, to validate error handling
+    
+    /// <summary> Ensures that requests for a Unix-only flag provide a failure reason on Windows hosts. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void UnixOnly_PositiveFlags_Provide_Failure_Reason_Windows()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("file.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(file);
+
+        foreach (var flag in new[] { ValidationFlags.IsPipe, ValidationFlags.IsSocket, ValidationFlags.IsBlockDevice })
+        {
+            var result = Validate(file, flag);
+
+            Assert.False(result.IsValid, $"{flag} should not be satisfiable on Windows.");
+            Assert.Contains("not available", result.FailureReason, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary> Ensures that requests for negative Unix-only flags are accepted on Windows. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void UnixOnly_NegativeFlags_AreAccepted_Windows()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("file.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(file);
+
+        var flags = ValidationFlags.IsNotPipe | ValidationFlags.IsNotSocket | ValidationFlags.IsNotBlockDevice;
+        Assert.True(Validate(file, flags).IsValid);
+    }
+
+    /// <summary> Ensures that <see cref="IsPipe"/>, <see cref="IsSocket"/>, and <see cref="IsBlockDevice"/> (which only apply to Unix), return false on Windows, instead of throwing any exceptions. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void UnixOnly_Helpers_ReturnFalse_Windows()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("file.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(file);
+
+        Assert.Equal(UnixFileType.None, GetUnixFileType(file));
+        Assert.False(IsPipe(file));
+        Assert.False(IsSocket(file));
+        Assert.False(IsBlockDevice(file));
+        Assert.False(IsBlockDevice("/dev/sda"));
+    }
+
+    #endregion
+
+    /// <summary> Ensures directories and files (both normal and read-only) are properly classified. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void Files_And_Directories_Are_ProperlyClassified_Windows()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("readonly.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(file);
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+
+        try
+        {
+            var fileResult = Validate(file, ValidationFlags.None);
+            var directoryResult = Validate(scratch.RootDirectory, ValidationFlags.None);
+
+            Assert.True(fileResult.Identified.HasFlag(ValidationFlags.IsFile));
+            Assert.False(fileResult.Identified.HasFlag(ValidationFlags.IsDirectory));
+            Assert.True(directoryResult.Identified.HasFlag(ValidationFlags.IsDirectory));
+            Assert.False(directoryResult.Identified.HasFlag(ValidationFlags.IsFile));
+        }
+        finally { File.SetAttributes(file, FileAttributes.Normal); }
+    }
+
+    /// <summary> Ensures that a symlink to a directory is classified as both a symlink and a directory. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void SymlinkedDirectory_Is_Classified_As_Symlink_And_Directory_Windows()
+    {
+        using var scratch = new ScratchSpace();
+        var target = Directory.CreateDirectory(Path.Combine(scratch.RootDirectory, "target")).FullName;
+        var link = Path.Combine(scratch.RootDirectory, "link");
+
+        LiveTests.CreateSymlink_Or_SkipCall(link, target, isDirectory: true);
+
+        Assert.True(IsSymlink(link));
+        Assert.False(IsSymlink(target));
+        Assert.True(Validate(link, ValidationFlags.IsSymlink | ValidationFlags.IsDirectory).IsValid);
+    }
+
+    /// <summary> A Windows NTFS Junction Link redirects an entire directory to another path, therefore it should resolve as a symlink. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void JunctionLink_Is_ProperlyClassified_As_Symlink_Windows()
+    {
+        using var scratch = new ScratchSpace();
+        var flags = ValidationFlags.IsSymlink | ValidationFlags.IsDirectory;
+
+        var targetPath = Directory.CreateDirectory(Path.Combine(scratch.RootDirectory, "target")).FullName;
+        
+        var nestedFile = Path.Combine(targetPath, "inside.txt");
+        
+        scratch.CreateFile(nestedFile);
+        
+        var junctionPath = Path.Combine(scratch.RootDirectory, "junction");
+
+        var redirectedNestedFile = Path.Combine(junctionPath, "inside.txt");
+
+        var psi = new ProcessStartInfo() { 
+            FileName = "cmd.exe",
+            Arguments = $"/c mklink /J {junctionPath} {targetPath}",
+            UseShellExecute = false, 
+            CreateNoWindow = true, 
+            RedirectStandardOutput = true, 
+            RedirectStandardError = true 
+        };
+
+        using var process = Process.Start(psi) ?? throw new Exception("Failed to start a mklink process.");
+        
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+
+        Skip.If(
+            condition: process.ExitCode != 0, 
+            reason: $"mklink /J failed with exit code {process.ExitCode}."
+        );
+
+        Assert.True(IsSymlink(junctionPath));
+        Assert.True(Validate(junctionPath, flags).IsValid);
+        Assert.True(IsSymlink(redirectedNestedFile));
+    }
+
+    /// <summary> Ensures 8.3 short files open, because their final path is computed before any comparison. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void ShortNamePathsOpen_Windows()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("a random file with a long name thats well over the short file limit.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(file);
+
+        var buffer = new StringBuilder(520);
+        var length = GetShortPathNameW(file, buffer, (uint)buffer.Capacity);
+        var shortPath = buffer.ToString();
+
+        Skip.If(
+            condition: length == 0 || string.Equals(shortPath, file, StringComparison.OrdinalIgnoreCase), 
+            reason: "8.3 short file names are disabled on this host."
+        );
+
+        // Ensuring the short path can be opened 
+        using var result = ValidatePathHandle(shortPath, ValidationFlags.IsFile);
+
+        Assert.True(result.Validation.IsValid, result.Validation.FailureReason);
+        Assert.NotNull(result.Handle);
+    }
+
+    /// <summary> Ensures that directories on Windows are never opened as handles. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void Directory_Returns_No_Handle_Windows()
+    {
+        using var scratch = new ScratchSpace();
+
+        using var result = ValidatePathHandle(scratch.RootDirectory, ValidationFlags.IsDirectory);
+
+        Assert.Null(result.Handle);
+        Assert.Contains("regular", result.Validation.FailureReason);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetShortPathNameW(string longPath, StringBuilder shortPath, uint bufferLength);
+}
