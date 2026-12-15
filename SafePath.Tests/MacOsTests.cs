@@ -72,9 +72,24 @@ public sealed class MacOsTests
     [PlatformFact(TestPlatform.MacOS)]
     public void UserBinaryDirectory_IsReservedDirectory_MacOS() => LiveTests.UserBinaryDirectory_Is_ReservedDirectory_Unix();
 
-    /// <summary> See comments on <see cref="LiveTests.ReservedPaths_Are_CaseSensitive_Unix"/>.</summary>
+    /// <summary> macOS paths are not case sensitive, this test ensures that remains true in all future releases. </summary>
     [PlatformFact(TestPlatform.MacOS)]
-    public void ReservedPaths_Are_CaseSensitive_MacOS() => LiveTests.ReservedPaths_Are_CaseSensitive_Unix();
+    public void ReservedPaths_Are_CaseInsensitive_MacOS()
+    {
+        string[] reserved = [
+            "/etc/hosts", "/ETC/hosts", "/private/ETC/hosts", "/PRIVATE/etc/hosts",
+            "/LIBRARY/Preferences", "/applications",
+        ];
+
+        foreach (var path in reserved) {
+            Assert.True(IsReservedPath(path), path);
+        }
+
+        using var result = ValidatePathHandle("/private/ETC/hosts", ValidationFlags.IsNotReserved);
+
+        Assert.Null(result.Handle);
+        Assert.Contains("reserved", result.Validation.FailureReason);
+    }
 
     /// <summary> See comments on <see cref="LiveTests.LStatInode_Matches_StatInode_Unix"/>.</summary>
     [PlatformFact(TestPlatform.MacOS)]

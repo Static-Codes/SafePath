@@ -810,7 +810,9 @@ public static partial class Library
             // If knownBlockDevice is set to true OR IsBlockDevice returns true, the provided path is rejected.
             if (knownBlockDevice ?? IsBlockDevice(fullPath!)) { return true; }
 
-            if (IsReservedUnixPath(fullPath!, StringComparison.Ordinal)) { return true; }
+            // macOS paths are not case sensitive, so "/private/ETC" opens "/private/etc".
+            var comparison = OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (IsReservedUnixPath(fullPath!, comparison)) { return true; }
         }
         else {
             throw new PlatformNotSupportedException(string.Join(' ', [
