@@ -1188,8 +1188,16 @@ public static partial class Library
     /// <summary> AT_SYMLINK_NOFOLLOW instructs statx(2) to avoid following symlinks; This mimicks the behavior of lstat(2). </summary>
     private const int AT_SYMLINK_NOFOLLOW = 0x100;
 
+    /// <summary> Want/got stx_mode &amp; S_IFMT  </summary>
+    /// <remarks>Reference: https://github.com/torvalds/linux/blob/master/include/uapi/linux/stat.h#L204</remarks>
     private const byte STATX_TYPE = 0x1;
+
+    /// <summary> Want/got stx_mode &amp; ~S_IFMT </summary>
+    /// <remarks>Reference: https://github.com/torvalds/linux/blob/master/include/uapi/linux/stat.h#L205</remarks>
     private const byte STATX_MODE = 0x2;
+
+    /// <summary>Want/got stx_ino </summary>
+    /// <remarks>Reference: https://github.com/torvalds/linux/blob/master/include/uapi/linux/stat.h#L211</remarks>
     private const short STATX_INO = 0x100;
 
     /// <summary> 
