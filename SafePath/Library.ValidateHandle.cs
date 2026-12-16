@@ -27,7 +27,57 @@ namespace SafePath;
 /// Extension functionality for <see cref="Library"/>.
 public static partial class Library
 {
-    /// <summary> Represents the result of a call to SafePath.ValidatePathHandle(); </summary>
+    private static readonly Lazy<bool> _isGlibc = new(DetectGlibc);
+    private static readonly Lazy<bool> _isMusl = new(DetectMusl);
+
+    /// <summary> Whether or not the current host is a linux machine using musl libc. </summary>
+    internal static bool IsMusl => _isMusl.Value;
+
+    /// <summary> Whether or not the current host is a linux machine using GNU libc. </summary>
+    internal static bool IsGlibc => _isGlibc.Value;
+
+    /// <summary>
+    /// Determines whether or not the current host is a linux machine using GNU libc.
+    /// </summary>
+    /// <returns><c>true</c> if the current host is a linux machine using GNU libc, otherwise <c>false</c></returns>
+    private static bool DetectGlibc()
+    {
+        if (!OperatingSystem.IsLinux()) { return false; }
+
+        // RuntimeInformation.RuntimeIdentifier returns "<os-version>-<rid>" instead of "<rid>-linux-gnu/ld-linux-<rid>...".
+        // To reliably detect a glibc machine, "/proc/self/maps" is used.
+        // This will contain "<rid>-linux-gnu/ld-linux-<rid>", if GNU libc is installed.
+        try
+        {
+            return File.ReadLines("/proc/self/maps").Any(line => 
+                line.Contains("/ld-linux", StringComparison.Ordinal)
+            );
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>
+    /// Determines whether or not the current host is a linux machine using musl libc.
+    /// </summary>
+    /// <returns><c>true</c> if the current host is a linux machine using musl libc, otherwise <c>false</c></returns>
+    private static bool DetectMusl()
+    {
+        if (!OperatingSystem.IsLinux()) { return false; }
+
+        // RuntimeInformation.RuntimeIdentifier returns "<os-version>-<rid> instead of "linux-musl-<rid>".
+        // To reliably detect a musl machine, /proc/self/maps is used.
+        // This will contain "ld-musl-*" or "libc.musl-", if musl libc is installed.
+        try
+        {
+            return File.ReadLines("/proc/self/maps").Any(line => 
+                line.Contains("ld-musl-", StringComparison.Ordinal) || 
+                line.Contains("libc.musl-", StringComparison.Ordinal)
+            );
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
     /// <remarks> 
     /// The caller inherits <c>Handle</c> when its non-null. <br/>
     /// Please ensure this record (or it's handle) are properly disposed of after execution. 
