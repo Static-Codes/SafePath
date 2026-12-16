@@ -1,6 +1,14 @@
-A lightweight C# lib for path classification and validation in .NET 10.
+A lightweight lib for path classification and validation in .NET 10.
 
-Coming in at only 40.4 kilobytes when compiled, its small but powerful. SafePath supports Windows 10/11, macOS 12+, FreeBSD 12+, and any Linux distro supporting .NET 10 (glibc 2.2.8+ or musl 1.2.5+).
+Coming in at only 40.4 kilobytes when compiled, its small but powerful. 
+
+## Supported Platforms
+| Platform                                                                      | Architecture(s) |
+|-------------------------------------------------------------------------------|-----------------|
+| Windows 10/11                                                                 | x64 Only        |
+| macOS 12+                                                                     | x64 + ARM64     |
+| FreeBSD 12+                                                                   | x64 + ARM64     |
+| Linux 4.11+ (**glibc 2.28**+)<br>Linux 2.6+ (**musl 1.2.5**+)                 | x64 + ARM64     |
 
 ## Usage
 ```cs
