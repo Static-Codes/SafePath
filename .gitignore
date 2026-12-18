@@ -6,3 +6,5 @@ SafePath/obj
 
 SafePath.Tests/bin
 SafePath.Tests/obj
+
+test-results/
