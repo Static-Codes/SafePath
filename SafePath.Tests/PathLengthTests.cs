@@ -26,25 +26,6 @@ namespace SafePath.Tests;
 
 public class PathLengthTests
 {
-    private static readonly Lazy<bool> _isMusl = new(DetectMusl);
-    private static bool IsMusl => _isMusl.Value;
-
-    private static bool DetectMusl()
-    {
-        if (!OperatingSystem.IsLinux()) { return false; }
-
-        // RuntimeInformation.RuntimeIdentifier returns "alpine.3.25-x64" instead of "linux-musl-x64".
-        // To reliably detect a musl machine, /proc/self/maps will contain "ld-musl-*" or "libc.musl-", assuming glibc/musl is installed.
-        try
-        {
-            return File.ReadLines("/proc/self/maps").Any(line => 
-                line.Contains("ld-musl-", StringComparison.Ordinal) || 
-                line.Contains("libc.musl-", StringComparison.Ordinal)
-            );
-        }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
-    }
     
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD | TestPlatform.Windows)]
     public static void PathAtMaxLength_IsAccepted()
