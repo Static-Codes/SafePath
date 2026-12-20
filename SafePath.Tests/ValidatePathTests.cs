@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using Xunit;
 using static SafePath.Library;
 
@@ -338,9 +339,43 @@ public sealed class ValidatePathHandleTests
         Assert.Null(result.Handle);
         Assert.Contains("symlink", result.Validation.FailureReason);
     }
-    
+
+    /// <summary>
+    /// Ensures <see cref="SafeHandleMatchesFullPath"/> doesn't experience a regression in its defense against malicious, reserved, or invalid paths. 
+    /// </summary>
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
+    public void SafeHandleMatchesFullPath_Rejects_Mismatching_Device_Id()
+    {
+        using var scratch = new ScratchSpace();
+
+        var fullPath = scratch.CreateFile("file.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(fullPath);
+        var identified  = Identify(rawPath: null, fullPath, out var identity);
+
+        ArgumentException.ThrowIfNullOrEmpty(identity.FullPath, nameof(identity.FullPath));
+        
+        // This device id being incremented by 1 should cause a mismatch.
+        identity = identity with { Dev = identity.Dev + 1 };
+        
+        SafeFileHandle? handle = default;
+        
+        try {
+            handle = File.OpenHandle(identity.FullPath);
+        }
+
+        catch (Exception ex) {
+            var exc = ex;
+            throw exc;
+        }
+
+        Assert.False(
+            SafeHandleMatchesFullPath(handle, identity.FullPath, identity)
+        );
+    }
+
     /// <summary> 
-    /// Ensures two <see cref="SafeHandle"/> on the same file return <c>true</c> when passed to <see cref="SafeHandleMatchesFullPath"/>. 
+    /// Ensures two <see cref="SafeFileHandle"/> on the same file return <c>true</c> when passed to <see cref="SafeHandleMatchesFullPath"/>. 
     /// </summary>
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     public void SafeHandleMatchesFullPath_Is_True_Using_Two_Handles_On_SamePath()
