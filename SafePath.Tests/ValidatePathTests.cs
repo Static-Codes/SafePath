@@ -316,6 +316,29 @@ public sealed class ValidatePathHandleTests
         }
     }
 
+    /// <summary>
+    /// Used by <see cref="ValidatePathHandle_Refuses_A_File_Inside_A_Symlinked_System_Directory_Unix"/> 
+    /// </summary>
+    internal static readonly string[] UnixSymlinkedDirectories = ["/tmp", "/var", "/etc", "/bin", "/lib"];
+
+
+
+    /// <summary> Ensuring <see cref="ValidatePathHandle"/> rejects a regular file that sits in a symlinked directory at any depth.</summary>
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
+    public void ValidatePathHandle_Refuses_A_File_Inside_A_Symlinked_System_Directory_Unix()
+    {
+        var link = UnixSymlinkedDirectories.FirstOrDefault(IsSymlink);
+        Skip.If(link is null, "This host has no known system symlink directory.");
+
+        var file = Directory.EnumerateFiles(link!).FirstOrDefault();
+        Skip.If(file is null, "The system symlink directory has no readable files.");
+
+        using var result = ValidatePathHandle(file!, ValidationFlags.None);
+
+        Assert.Null(result.Handle);
+        Assert.Contains("symlink", result.Validation.FailureReason);
+    }
+    
     /// <summary> 
     /// Ensures two <see cref="SafeHandle"/> on the same file return <c>true</c> when passed to <see cref="SafeHandleMatchesFullPath"/>. 
     /// </summary>
