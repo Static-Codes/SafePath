@@ -32,17 +32,23 @@ namespace SafePath.Tests;
 [Flags]
 public enum TestPlatform
 {
+    /// <summary> No test platform specified, this will result in an exception. </summary>
+    None = 0,
+
     /// <summary> Windows 10/11. [X64 Only] </summary>
     Windows = 1 << 0,
     
     /// <summary> macOS 12+. [ARM64/X64] </summary>
     MacOS = 1 << 1,
 
-    /// <summary> Any Linux distro supported by .NET 10 (glibc 2.2.8+ or musl 1.2.5+). [ARM64/X64]</summary>
+    /// <summary> Any Linux distro supported by .NET 10 (glibc 2.28+ or musl 1.2.5+). [ARM64/X64]</summary>
     Linux = 1 << 2,
     
     /// <summary> FreeBSD 12+. [ARM64/X64] </summary>
     FreeBSD = 1 << 3,
+    
+    /// <summary> All supported test platforms </summary>
+    All = Windows | MacOS | Linux | FreeBSD
 }
 
 
@@ -59,7 +65,7 @@ public sealed class PlatformFactAttribute(TestPlatform platform) : FactAttribute
 }
 
 /// <summary>
-/// A sealed implementation of <see cref="IXunitTestCaseDiscoverer"/> utilized by <see cref="PlatformFactAttribute"/> to determine (prior to runtime), if the current test is supported by the current host. <br/>
+/// A sealed implementation of <see cref="IXunitTestCaseDiscoverer"/> utilized by <see cref="PlatformFactAttribute"/> to determine (at runtime), if the current test is supported by the current host. <br/>
 /// 
 /// Xunit locates this class through the <see cref="XunitTestCaseDiscovererAttribute"/> decorating <see cref="PlatformFactAttribute"/>.
 /// </summary>
@@ -151,29 +157,38 @@ public sealed class PlatformFactDiscoverer(IMessageSink messageSink) : IXunitTes
     private static bool IsCurrentHostInPlatform(TestPlatform platform)
     {
         // TODO: Uncomment this once the TODO on L30 is addressed on all test cases.
-        // return  (platform.HasFlag(TestPlatform.Linux_X64)    && OperatingSystem.IsLinux() 
+        // return  (platform & TestPlatform.Linux_X64) != 0     && OperatingSystem.IsLinux() 
         //                                                      && RuntimeInformation.OSArchitecture is Architecture.X64) ||
         
-        //         (platform.HasFlag(TestPlatform.Linux_ARM64)  && OperatingSystem.IsLinux() 
+        //         (platform & TestPlatform.Linux_ARM64) != 0   && OperatingSystem.IsLinux() 
         //                                                      && RuntimeInformation.OSArchitecture is Architecture.Arm64) ||
 
-                
-        //         (platform.HasFlag(TestPlatform.MacOS_ARM64)  && OperatingSystem.IsMacOSVersionAtLeast(12) 
+        //         (platform & TestPlatform.MacOS_ARM64) != 0   && OperatingSystem.IsMacOSVersionAtLeast(12) 
         //                                                      && RuntimeInformation.OSArchitecture is Architecture.Arm64) ||
 
-        //         (platform.HasFlag(TestPlatform.MacOS_X64)    && OperatingSystem.IsMacOSVersionAtLeast(12) 
+        //         (platform & TestPlatform.MacOS_X64) != 0     && OperatingSystem.IsMacOSVersionAtLeast(12) 
         //                                                      && RuntimeInformation.OSArchitecture is Architecture.X64) ||
 
-        //        (platform.HasFlag(TestPlatform.FreeBSD_X64)   && OperatingSystem.IsFreeBSDVersionAtLeast(12) 
+        //        (platform & TestPlatform.FreeBSD_X64) != 0    && OperatingSystem.IsFreeBSDVersionAtLeast(12) 
         //                                                      && RuntimeInformation.OSArchitecture is Architecture.X64) ||
                 
-        //        (platform.HasFlag(TestPlatform.FreeBSD_ARM64) && OperatingSystem.IsFreeBSDVersionAtLeast(12) 
+        //        (platform & TestPlatform.FreeBSD_ARM64) != 0 && OperatingSystem.IsFreeBSDVersionAtLeast(12) 
         //                                                     && RuntimeInformation.OSArchitecture is Architecture.Arm64) ||
 
-        //        (platform.HasFlag(TestPlatform.Windows_X64)  && OperatingSystem.IsWindowsVersionAtLeast(10) 
+        //        (platform & TestPlatform.Windows_X64) != 0   && OperatingSystem.IsWindowsVersionAtLeast(10) 
         //                                                     && RuntimeInformation.OSArchitecture is Architecture.X64);
-
-        return (platform.HasFlag(TestPlatform.Linux) && OperatingSystem.IsLinux())
+        
+        if (platform == TestPlatform.None) {
+            throw new ArgumentException("At least one TestPlatform flag must be specified.", nameof(platform));
+        }
+        
+        return platform.HasFlag(TestPlatform.All) && 
+                    OperatingSystem.IsLinux() || 
+                    OperatingSystem.IsMacOS() || 
+                    OperatingSystem.IsFreeBSD() || 
+                    OperatingSystem.IsWindows()
+                    
+            || (platform.HasFlag(TestPlatform.Linux) && OperatingSystem.IsLinux())
             || (platform.HasFlag(TestPlatform.MacOS) && OperatingSystem.IsMacOS())
             || (platform.HasFlag(TestPlatform.FreeBSD) && OperatingSystem.IsFreeBSD())
             || (platform.HasFlag(TestPlatform.Windows) && OperatingSystem.IsWindows());
@@ -225,11 +240,18 @@ internal sealed class PlatformSkippedTestCase : XunitTestCase
         data.AddValue("PlatformSkipReason", _skipReason);
     }
 
+    // public override void Deserialize(IXunitSerializationInfo data)
+    // {
+    //     _skipReason = data.GetValue<string>("PlatformSkipReason") ?? string.Empty;
+    //     SkipReason = _skipReason;
+    //     base.Deserialize(data);
+    // }
     public override void Deserialize(IXunitSerializationInfo data)
     {
         _skipReason = data.GetValue<string>("PlatformSkipReason");
         base.Deserialize(data);
     }
+
 }
 
 
