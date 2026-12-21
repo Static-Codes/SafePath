@@ -25,65 +25,14 @@ using System.Runtime.Versioning;
 namespace SafePath;
 
 /// <summary> A lightweight cross-platform library for path classification and validation on Windows, macOS, Linux, and FreeBSD. </summary>
-/// <remarks> Extension functionality is bundled with <see cref="Library"/>; this logic exists at <c>SafePath.Library.Validated</c>. <br/>
-/// This design decision was put forth prior to the release of v0.1.1.0.
+/// <remarks> Extension functionality is bundled with <see cref="Library"/>. <br/> 
+/// This logic exists at: <c>SafePath/Library.ValidateHandle.cs</c> and <c>SafePath/Library.Traverse.cs</c><br/>
+/// This design decision was put forth prior to the release of v1.0.0.0.
 /// </remarks>
 public static partial class Library
 {   
     /// <summary> Whether or not the current platform is a Unix-like machine. </summary>
     private static readonly bool IsUnixLike = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD();
-    
-    /// <summary> Whether the current architecture is one SafePath is tested on. </summary>
-    private static bool IsSupportedArchitecture => RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64;
-
-    /// <summary>
-    /// Return true if the caller is on a supported OS and architecture combination, otherwise throws a <c>PlatformNotSupportedException.</c>
-    /// </summary>
-    /// <remarks>This variable is not used in the API, it serves purely as a runtime-check for platform compatibility. </remarks>
-    
-    private static bool IsSupportedPlatform
-    {
-        get
-        {
-            var architecture = RuntimeInformation.ProcessArchitecture;
-
-            if (OperatingSystem.IsWindows()) { 
-                return OperatingSystem.IsWindowsVersionAtLeast(10, 0, 10240) && 
-                       architecture is Architecture.X64; 
-            }
-
-            if (OperatingSystem.IsMacOS()) { 
-                return OperatingSystem.IsMacOSVersionAtLeast(12) && 
-                       architecture is Architecture.X64 or 
-                                       Architecture.Arm64; 
-            }
-
-            if (OperatingSystem.IsLinux()) { 
-                return architecture is Architecture.X64 or 
-                                       Architecture.Arm64; 
-            }
-
-            if (OperatingSystem.IsFreeBSDVersionAtLeast(12)) { 
-                return architecture is Architecture.X64 or 
-                                       Architecture.Arm64; 
-            }
-
-            throw new PlatformNotSupportedException
-            (
-                string.Join(
-                    Environment.NewLine, [
-                        "SafePath supports:", 
-                        "\t- Windows 10/11 (x64)",
-                        "\t- macOS 12+ (x64, arm64)", 
-                        "\t- Linux (x64, arm64)",
-                        "\t- FreeBSD 12+ (x64, arm64)",
-                        Environment.NewLine +
-                        $"Your current platform is: {Environment.OSVersion}"
-                    ]
-                )
-            );
-        }
-    }
 
     /// <summary> Flags used for validating path input. </summary>
     /// <remarks> Negative flags (IsNot*)  are defined first to avoid collision with their positive counterparts (Is*). </remarks>
@@ -284,6 +233,10 @@ public static partial class Library
     /// <exception cref="ArgumentException"></exception>
     public static PathValidationResult Validate(string path, ValidationFlags requested, bool rejectSubscriptChars = false)
     {
+        if (PathIsEmptyOrTooLong(path, out var exception)) {
+            throw exception!;
+        } 
+
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         if (rejectSubscriptChars && HasSubscriptChars(path)) { 
@@ -314,14 +267,18 @@ public static partial class Library
 
     /// <summary> Identifies the positive (Is*) <c>ValidationFlags</c> that pertain to the provided path. </summary>
     /// <remarks> This does not handle the negative <c>ValidationFlags</c>, those are handled by <see cref="Validate"/>. </remarks>
-    /// <param name="rawPath">An unsanitized path that will be used to initialize <c>fullPath</c>, if not provided.</param>
-    /// <param name="fullPath">The absolute path resolved by Path.GetFullPath()</param>
+    /// <param name="rawPath">An unsanitized path that will be used to initialize <paramref name="fullPath"/>, if it's not provided.</param>
+    /// <param name="fullPath">The absolute path resolved by Path.GetFullPath(), this must be set of <paramref name="rawPath"/> is not.</param>
     /// <param name="result">A <see cref="PathIdentity"/> object returned by a call to <see cref="Identify"/>.</param>
     /// <returns>A collection of <c>ValidationFlags</c> that pertain to the provided path. </returns>
     /// <exception cref="PathTooLongException"/>
-    private static ValidationFlags Identify(string rawPath, string? fullPath, out PathIdentity result)
+    internal static ValidationFlags Identify(string? rawPath, string? fullPath, out PathIdentity result)
     {
-        if (rawPath.Length > PathLength.Max) {
+        if (string.IsNullOrEmpty(rawPath) && string.IsNullOrEmpty(fullPath)) {
+            throw new InvalidOperationException($"{nameof(rawPath)} and {nameof(fullPath)} cannot both be null in {nameof(Identify)}()");    
+        }
+
+        if (rawPath?.Length > PathLength.Max) {
             throw new PathTooLongException(
                 $"The provided path is {rawPath.Length} characters; your current host's max is {PathLength.Max} characters"
             );
@@ -336,7 +293,9 @@ public static partial class Library
 
         // If the fullPath was not provided an attempt is made to safely resolve it.
         if (!fullPathPresent) {
-            fullPathPresent = TryGetFullPath(rawPath, out fullPath);
+
+            // If fullPath is null, then rawPath is guaranteed to not be null.
+            fullPathPresent = TryGetFullPath(rawPath!, out fullPath);
 
             // If the resolution still fails and/or returns null/whitespace, execution is ended here.
             if (!fullPathPresent || string.IsNullOrWhiteSpace(fullPath)) {
@@ -775,11 +734,16 @@ public static partial class Library
     /// </list>
     /// </remarks>
     /// <param name="rawPath">An unsanitized path that will be used to initialize <c>fullPath</c>, if not provided.</param>
-    /// <param name="fullPath">The absolute path resolved by Path.GetFullPath()</param>
+    /// <param name="fullPath">The absolute path resolved by Path.GetFullPath(), if provided, path resolution is skipped.</param>
     /// <param name="knownBlockDevice">If the path was already identified as a block device.</param>
     /// <returns><c>true</c> if the provided path is a reserved system path, otherwise <c>false</c></returns>
-    public static bool IsReservedPath(string rawPath, string? fullPath = null, bool? knownBlockDevice = null)
+    public static bool IsReservedPath(string? rawPath, string? fullPath = null, bool? knownBlockDevice = null)
     {
+        // ArgumentException should not be changed with changing the Exception type in PathLengthTests.EmptyPath_IsRejected
+        if (PathIsEmptyOrTooLong(rawPath, out var exception) && string.IsNullOrEmpty(fullPath)) {
+            throw new ArgumentException(exception!.Message + "  Also fullPath is null.");
+        }
+
         bool fullPathPresent = fullPath is not null;
 
         // If the fullPath was not provided an attempt to resolve it safely is attempted.
@@ -815,11 +779,9 @@ public static partial class Library
             if (IsReservedUnixPath(fullPath!, comparison)) { return true; }
         }
         else {
-            throw new PlatformNotSupportedException(string.Join(' ', [
-                "The current device is not supported by SafePath, ",
-                "however, it has managed to bypass the runtime platform check",
-                $"{nameof(IsSupportedPlatform)}"
-            ]));
+            throw new PlatformNotSupportedException(
+                "The current device is not supported by SafePath, however, it has managed to bypass the runtime platform check"
+            );
         }
 
         return false;
@@ -895,15 +857,57 @@ public static partial class Library
                path.StartsWith("//?/", StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Checks if <paramref name="path"/> is a null/empty string or its length is greater than <see cref="PathLength.Max"/>. 
+    /// </summary>
+    /// <param name="path">The path to use for determination.</param>
+    /// <param name="exception">The exception thrown when <paramref name="path"/> is empty or too long. </param>
+    /// <returns><c>true</c> if <paramref name="path"/> is to be rejected, otherwise false, if not.</returns>
+    /// <exception cref="ArgumentException"/>
+    /// <exception cref="PathTooLongException"/>
+    internal static bool PathIsEmptyOrTooLong(string? path, out Exception? exception)
+    {
+        exception = default;
+
+        try 
+        {
+            if (string.IsNullOrEmpty(path)) {
+                exception = new ArgumentException($"{nameof(path)} cannot be null in {nameof(PathIsEmptyOrTooLong)}()");    
+                throw exception;
+            }
+
+            if (path.Length >= PathLength.Max) {
+                exception = new PathTooLongException(
+                    $"The provided path is {path.Length} characters, however your OS only supports paths up to {PathLength.Max - 1} (followed by a NUL term)."
+                );
+                throw exception;
+            }
+            return false;
+        }
+
+        catch (Exception ex)
+        {
+            #if DEBUG
+                Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(PathIsEmptyOrTooLong)}(\"{path}\")");
+                Console.WriteLine($"[DEBUG]: Error: {ex}");
+            #endif
+            return true;
+        }
+    }
+
     /// <summary> A runtime safe wrapper around <c>Path.GetFullPath</c> that swallows errors, unless a debugger is attached.</summary>
     /// <param name="path">The path for which the caller requests an absolute path. </param>
     /// <param name="fullPath">The resolved absolute path or a null value if an exception occurs.</param>
     /// <returns><c>true</c> if the resolution operation succeeded, otherwise <c>false</c></returns>
-    private static bool TryGetFullPath(string path, out string? fullPath)
+    private static bool TryGetFullPath(string? path, out string? fullPath)
     {
-        fullPath = null;
+        fullPath = default;
+        
         try { 
-            fullPath = Path.GetFullPath(path); 
+
+            if (PathIsEmptyOrTooLong(path, out var exc)) { throw exc!; }
+            
+            fullPath = Path.GetFullPath(path!); 
             return true; 
         }
         catch (Exception ex) { 
@@ -1182,8 +1186,11 @@ public static partial class Library
     /// <summary> The size of the buffer provided to the kernel. This is set to 1024 to prevent overflow during scratch operations. </summary>
     private const short StatBufferSize = 1024;
 
-    /// <summary> AT_FDCWD is consistent across all supported Linux architectures. </summary>
-    private const int AT_FDCWD = -100;
+    /// <summary> AT_FDCWD is consistent across all supported Linux architectures, however on macOS/FreeBSD it differs. </summary>
+    private static int AT_FDCWD => 
+        OperatingSystem.IsLinux() || OperatingSystem.IsFreeBSD() ? -100 : 
+        OperatingSystem.IsMacOS() ? -0x2 :
+        throw new PlatformNotSupportedException("AT_FDCWD is only defined on Unix-like and Linux machines.");
 
     /// <summary> AT_SYMLINK_NOFOLLOW instructs statx(2) to avoid following symlinks; This mimicks the behavior of lstat(2). </summary>
     private const int AT_SYMLINK_NOFOLLOW = 0x100;
