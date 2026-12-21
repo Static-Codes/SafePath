@@ -19,8 +19,10 @@
 // SOFTWARE.
 
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text;
 using Xunit;
 using Xunit.Abstractions;
 using Xunit.Sdk;
@@ -403,6 +405,115 @@ internal sealed class ScratchSpace : IDisposable
             return null;
         }
     }
+
+    /// <summary>Represents a Unix domain socket that was bound to <paramref name="socketPath"/> upon initialization.</summary>
+    /// <remarks>Disposing this binding will close the socket, and delete the associated .sock file.</remarks>
+    /// <param name="socket">The <see cref="Socket"/> object that was bound.</param>
+    /// <param name="socketPath">The path on disk to <paramref cref="socket"/>.</param>
+    internal sealed class UnixSocketBinding(Socket socket, string socketPath) : IDisposable
+    {
+        /// <summary> The <see cref="Socket"/> object that was bound. </summary>
+        public Socket Socket { get; } = socket;
+        
+        /// <summary> The path on disk to <see cref="Socket"/>. </summary>
+        public string SocketPath { get; } = socketPath;
+
+        /// <summary> Disposes of the bound <see cref="Socket"/> object, then deletes its associated <see cref="SocketPath"/>. </summary>
+        public void Dispose()
+        {
+            Socket.Dispose();
+
+            try { File.Delete(SocketPath); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary> Creates a Unix domain socket bound to a path inside <see cref="RootDirectory"/>. </summary>
+    /// <param name="name">The filename to use for the socket, if not provided, a GUID is used.</param>
+    /// <param name="listen">Whether or not to call <see cref="Socket.Listen(int)"/> after a successful binding.</param>
+    /// <returns>A <see cref="UnixSocketBinding"/> containing <see cref="UnixSocketBinding.Socket"/> and <see cref="UnixSocketBinding.SocketPath"/>.</returns>
+    /// <remarks>
+    /// Unix domain sockets are not the same as network sockets.
+    /// Domain sockets are bound to a filesystem path, not a TCP localhost/port.
+    /// </remarks>
+    /// <exception cref="PlatformNotSupportedException"/>
+    /// <exception cref="ArgumentException"/>
+    /// <exception cref="IOException"/>
+    [SupportedOSPlatform("freebsd")]
+    [SupportedOSPlatform("osx")]
+    [SupportedOSPlatform("linux")]
+    public UnixSocketBinding CreateDomainSocketUnix(string? name = null, bool listen = true)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS() && !OperatingSystem.IsFreeBSD())
+        {
+            throw new PlatformNotSupportedException(
+                $"Unix domain sockets are not supported on {RuntimeInformation.OSDescription}.");
+        }
+
+        var socketName = name ?? $"socket-{Guid.NewGuid():N}.sock";
+        
+        // Rejecting empty paths, relative or multi-segment paths.
+        if (socketName.Length == 0 ||
+            !socketName.EndsWith(".sock") ||
+            socketName is "." or ".." ||
+            socketName.Contains(Path.DirectorySeparatorChar) ||
+            socketName.Contains(Path.AltDirectorySeparatorChar))
+        {
+            throw new ArgumentException(
+                "The provided socket name must contain only a filename ending with '.sock'.",
+                nameof(name));
+        }
+
+        var socketPath = Path.Combine(RootDirectory, socketName);
+
+        if (Path.Exists(socketPath)) {
+            throw new IOException($"A file or socket already exists at '{socketPath}'.");
+        }
+
+        // On Unix-Like and Linux Machines, sun_path accounts for a NUL terminator.
+        // sun_path is 108 bytes on Linux and 104 on macOS/FreeBSD.
+        var minLength = 6; // a.sock is 6 chars/bytes
+        var maxLength = OperatingSystem.IsLinux() ? 107 : 103;
+        var socketLength = Encoding.UTF8.GetByteCount(socketPath);
+
+        var isTooShort = socketLength < minLength;
+        var isTooLong = socketLength > maxLength;
+
+        if (isTooLong || isTooShort)
+        {
+            var error = isTooLong ? "too long" : "too short";
+            throw new IOException(
+                string.Join(Environment.NewLine, [
+                    $"Socket path is {error}, expected a length between {minLength} and {maxLength}, received {socketLength}.",
+                    $"Path: {socketPath}"
+                ])
+            );
+        }
+
+        var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+
+        try
+        {
+            socket.Bind(new UnixDomainSocketEndPoint(socketPath));
+
+            if (listen) { socket.Listen(backlog: 1); }
+
+            return new UnixSocketBinding(socket, socketPath);
+        }
+
+        catch
+        {
+            socket.Dispose();
+
+            try { File.Delete(socketPath); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+
+            throw;
+        }
+    }
+
 
     /// <summary> Creates a named pipe inside <see cref="RootDirectory"/> at <paramref name="pipeName"/>. </summary>
     /// <param name="name">The named pipe's file name.</param>
