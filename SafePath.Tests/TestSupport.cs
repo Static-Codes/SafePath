@@ -184,13 +184,7 @@ public sealed class PlatformFactDiscoverer(IMessageSink messageSink) : IXunitTes
             throw new ArgumentException("At least one TestPlatform flag must be specified.", nameof(platform));
         }
         
-        return platform.HasFlag(TestPlatform.All) && 
-                    OperatingSystem.IsLinux() || 
-                    OperatingSystem.IsMacOS() || 
-                    OperatingSystem.IsFreeBSD() || 
-                    OperatingSystem.IsWindows()
-                    
-            || (platform.HasFlag(TestPlatform.Linux) && OperatingSystem.IsLinux())
+        return (platform.HasFlag(TestPlatform.Linux) && OperatingSystem.IsLinux())
             || (platform.HasFlag(TestPlatform.MacOS) && OperatingSystem.IsMacOS())
             || (platform.HasFlag(TestPlatform.FreeBSD) && OperatingSystem.IsFreeBSD())
             || (platform.HasFlag(TestPlatform.Windows) && OperatingSystem.IsWindows());
