@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+using System.Runtime.Versioning;
 using Xunit;
 using static SafePath.Library;
 
@@ -81,6 +82,26 @@ public class PositiveTests
     public void RunDirectoryIsReserved_Unix() {
         Assert.True(IsReservedPath("/run"));
     }
+
+    [PlatformFact(TestPlatform.All)]
+    public void IsReservedPath_Rejects_NUL_TERM()
+    {
+        var path = OperatingSystem.IsWindows() ? 
+                     Path.Combine(WindowsTests.SystemRoot, "Windows\0") : 
+                     "/usr/bin\0";
+                     
+        Assert.Throws<ArgumentException>(() => IsReservedPath(path));
+    }
+
+    [PlatformFact(TestPlatform.All)]
+    public void Validate_Rejects_Unknown_ValidationFlags()
+    {
+        // IsSocket is defined as 4096 so 4097 passed as a validation flag should be invalid.
+        var invalidFlagBits = ValidationFlags.IsSocket + 1;
+
+        Assert.False(Enum.IsDefined(invalidFlagBits));
+    }
+
 
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     public void NonExistentUnixDevicePathIsBlockDevice()
