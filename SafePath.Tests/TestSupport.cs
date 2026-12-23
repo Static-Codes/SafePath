@@ -339,6 +339,8 @@ internal sealed class ScratchSpace : IDisposable
     {
 
         var fullPath = Path.Combine(RootDirectory, fileName);
+
+        if (Library.PathIsEmptyOrTooLong(fullPath, out var exception)) { throw exception!; } 
         
         try 
         {
