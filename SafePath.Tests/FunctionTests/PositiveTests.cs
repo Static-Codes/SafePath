@@ -52,7 +52,10 @@ public class PositiveTests
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     public void SystemLocaltimeIsSymlink() 
     {
-        Assert.True(IsSymlink("/etc/localtime"));
+        var path = "/etc/localtime";
+
+        Skip.If(!File.Exists(path));
+        Assert.True(IsSymlink(path));
     }
 
     [PlatformFact(TestPlatform.MacOS)]
@@ -61,11 +64,17 @@ public class PositiveTests
         Assert.True(IsSymlink("/etc/resolv.conf"));
     }
 
-    [PlatformFact(TestPlatform.Linux)]
-    public void UserPulseAudioIsSocket_Linux() 
+
+    [PlatformFact(TestPlatform.Linux | TestPlatform.MacOS | TestPlatform.FreeBSD)]
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("macos")]
+    [SupportedOSPlatform("freebsd")]
+    public void SocketIsProperlyResolved_Unix() 
     {
-        Skip.IfNot(Directory.Exists("/run/user"), reason: "Pulse audio is not running as a system process, skipping..");
-        Assert.True(IsSocket("/run/user/1000/pulse/native"));
+        using var scratch = new ScratchSpace();
+        var s = scratch.CreateDomainSocketUnix("test.sock");
+
+        Assert.True(IsSocket(s.SocketPath));
     }
 
     [PlatformFact(TestPlatform.FreeBSD | TestPlatform.Linux | TestPlatform.MacOS)]
