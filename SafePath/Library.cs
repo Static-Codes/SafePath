@@ -175,29 +175,67 @@ public static partial class Library
         "/private/etc", "/private/var/run", "/private/var/db", "/private/var/root", "/private/var/vm",
     ];
 
-    /// <summary> The characters rejected when <c>rejectSubscriptChars</c> is set to <c>true</c>. </summary>
-    private static readonly char[] Subscripts = [
-        '⁰', // U+2070
-        '₀', // U+2080 
-     	'¹', // U+00B9
+    /// <summary> The characters rejected when <c>rejectSubAndSuperscriptChars</c> is set to <c>true</c>. </summary>
+    private static readonly char[] SubscriptAndSuperscriptChars = [
+        // SubscriptDigits
+        '₀', // U+2080
         '₁', // U+2081
-     	'²', // U+00B2
-        '₂', // U+2082 
-     	'³', // U+00B3
+        '₂', // U+2082
         '₃', // U+2083
-     	'⁴', // U+2074
-        '₄', // U+2084 
-     	'⁵', // U+2075
+        '₄', // U+2084
         '₅', // U+2085
-     	'⁶', // U+2076
         '₆', // U+2086
-     	'⁷', // U+2077
         '₇', // U+2087
-     	'⁸', // U+2078
-     	'₈', // U+2088
-     	'⁹', // U+2079
-        '₉', // U+2089 
+        '₈', // U+2088
+        '₉', // U+2089
+
+        // SuperscriptDigits
+        '⁰', // U+2070
+        '¹', // U+00B9
+        '²', // U+00B2
+        '³', // U+00B3
+        '⁴', // U+2074
+        '⁵', // U+2075
+        '⁶', // U+2076
+        '⁷', // U+2077
+        '⁸', // U+2078
+        '⁹', // U+2079
+
+        // SubscriptLetters
+        'ₐ', // U+2090
+        'ₑ', // U+2091
+        'ₕ', // U+2095
+        'ᵢ', // U+1D62
+        'ⱼ', // U+2C7C
+        'ₖ', // U+2096
+        'ₗ', // U+2097
+        'ₘ', // U+2098
+        'ₙ', // U+2099
+        'ₒ', // U+2092
+        'ₚ', // U+209A
+        'ᵣ', // U+1D63
+        'ₛ', // U+209B
+        'ₜ', // U+209C
+        'ᵤ', // U+1D64
+        'ᵥ', // U+1D65
+        'ₓ', // U+2093
+        'ᵦ', // U+1D66
+        'ᵧ', // U+1D67
+        'ᵨ', // U+1D68
+        'ᵩ', // U+1D69
+        'ᵪ', // U+1D6A
+
+        // SubsetSymbols
+        '⊂', // U+2282 (Subset Of)
+        '⊃', // U+2283 (Superset Of)
+        '⊄', // U+2284 (Not A Subset Of)
+        '⊅', // U+2285 (Not A Superset Of)
+        '⊆', // U+2286 (Subset Of Or Equal To)
+        '⊇', // U+2287 (Superset Of Or Equal To)
+        '⊊', // U+228A (Subset Of With Not Equal To)
+        '⊋', // U+228B (Superset Of With Not Equal To)
     ];
+
 
     /// <summary> Covers the system directories on the Windows boot drive. </summary>
     private static readonly string[] WindowsReservedPaths = [
@@ -228,10 +266,10 @@ public static partial class Library
     /// <summary> Validates that the provided path matches the identity put forth by the requested <c>ValidationFlags</c>. </summary>
     /// <param name="path">The path to use for determination</param>
     /// <param name="requested">The desired <c>ValidationFlags</c> to match against the provided path.</param>
-    /// <param name="rejectSubscriptChars">Whether or not subscript characters should be rejected outright, with no exceptions.</param>
+    /// <param name="rejectSubAndSuperscriptChars">Whether or not subscript characters should be rejected outright, with no exceptions.</param>
     /// <returns>A <see cref="PathValidationResult"/> record containing data collected during the determination process.</returns>
     /// <exception cref="ArgumentException"></exception>
-    public static PathValidationResult Validate(string path, ValidationFlags requested, bool rejectSubscriptChars = false)
+    public static PathValidationResult Validate(string path, ValidationFlags requested, bool rejectSubAndSuperscriptChars = false)
     {
         if (PathIsEmptyOrTooLong(path, out var exception)) {
             throw exception!;
@@ -239,7 +277,7 @@ public static partial class Library
 
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        if (rejectSubscriptChars && HasSubscriptChars(path)) { 
+        if (rejectSubAndSuperscriptChars && HasSubscriptChars(path)) { 
             throw new ArgumentException("The provided path contains invalid subscript character(s)"); 
         }
 
@@ -845,8 +883,8 @@ public static partial class Library
 
     /// <summary> Determines whether or not the provided path contains substring chars as defined by Subscripts. </summary>
     /// <param name="path">The path to use for determination.</param>
-    /// <returns><c>true</c> if the path contains at least one of the characters in <see cref="Subscripts"/>, otherwise <c>false</c></returns>
-    private static bool HasSubscriptChars(string path) => Subscripts.Any(path.Contains);
+    /// <returns><c>true</c> if the path contains at least one of the characters in <see cref="SubscriptAndSuperscriptChars"/>, otherwise <c>false</c></returns>
+    private static bool HasSubscriptChars(string path) => SubscriptAndSuperscriptChars.Any(path.Contains);
 
     /// <summary> Checks whether or not the provided path contains any variation of the Windows Device Namespace escape chars. </summary>
     /// <param name="path">The path to use for determination.</param>
