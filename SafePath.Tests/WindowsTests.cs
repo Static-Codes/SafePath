@@ -29,7 +29,8 @@ namespace SafePath.Tests;
 /// <summary> These tests cover Windows 10/11 on x64. </summary>
 public sealed class WindowsTests
 {
-    private static readonly string SystemRoot = Path.GetPathRoot(
+    /// <summary> The path on disk to the root directory for the boot drive where Windows is installed on the current host. </summary>
+    internal static readonly string SystemRoot = Path.GetPathRoot(
         Environment.GetFolderPath(Environment.SpecialFolder.System)
     ) ?? @"C:\";
 
@@ -59,7 +60,7 @@ public sealed class WindowsTests
 
     /// <summary> Ensures case-insensitive system directories are reserved using both forward and back slashes as path separators. </summary>
     [PlatformFact(TestPlatform.Windows)]
-    public void SystemDirectories_Are_Reserved()
+    public void SystemDirectories_On_Boot_Drive_Are_Reserved()
     {
         Assert.True(IsReservedPath(SystemRoot + "Windows"));
         Assert.True(IsReservedPath(SystemRoot + @"Windows\System32\drivers"));
@@ -68,6 +69,25 @@ public sealed class WindowsTests
         Assert.True(IsReservedPath(SystemRoot + "ProgramData"));
         Assert.True(IsReservedPath(SystemRoot + @"WINDOWS\system32"));
         Assert.True(IsReservedPath(SystemRoot + "windows/System32"));
+        Assert.True(IsReservedPath(SystemRoot + "System Volume Information"));
+        Assert.True(IsReservedPath(SystemRoot + "$Recycle.Bin"));
+        Assert.True(IsReservedPath(SystemRoot + "Recovery"));
+    }
+
+    /// <summary> Ensures case-insensitive system directories are reserved using both forward and back slashes as path separators. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void SystemDirectories_On_Non_Boot_Drive_Are_Reserved()
+    {
+        var rootDirectory = GetUnusedDriveLetter();
+        Assert.False(IsReservedPath(rootDirectory  + "Windows"));
+        Assert.False(IsReservedPath(rootDirectory + @"Windows\System32\drivers"));
+        Assert.False(IsReservedPath(rootDirectory + @"Program Files\Anything"));
+        Assert.False(IsReservedPath(rootDirectory + @"Program Files (x86)\Anything"));
+        Assert.False(IsReservedPath(rootDirectory + "ProgramData"));
+        Assert.False(IsReservedPath(rootDirectory + @"WINDOWS\system32"));
+        Assert.False(IsReservedPath(rootDirectory + "windows/System32"));
+        Assert.False(IsReservedPath(rootDirectory + "System Volume Information"));
+        Assert.False(IsReservedPath(rootDirectory + "$Recycle.Bin"));
     }
 
     /// <summary> Reservation matching is based off whole path segments, not string prefixes. <br/>
@@ -85,12 +105,15 @@ public sealed class WindowsTests
     public void ScratchFile_Is_Not_Reserved_Windows()
     {
         using var scratch = new ScratchSpace();
-        var file = scratch.CreateFile("plain.txt");
+        var file = scratch.CreateFile("file.txt");
 
         ArgumentException.ThrowIfNullOrEmpty(file);
 
-        Assert.False(IsReservedPath(file));
-        Assert.True(Validate(file, ValidationFlags.IsFile | ValidationFlags.IsNotReserved).IsValid);
+        var isReserved = IsReservedPath(file);
+        Assert.False(isReserved);
+
+        var validationResult = Validate(file, ValidationFlags.IsFile | ValidationFlags.IsNotReserved);
+        Assert.True(validationResult.IsValid);
     }
 
     /// TODO: Create [PlatformSkippableTheory] using a similar approach to [PlatformFact].
