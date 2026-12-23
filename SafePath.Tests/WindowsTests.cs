@@ -354,23 +354,41 @@ public sealed class WindowsTests
 
     /// <summary> Ensures 8.3 short files open, because their final path is computed before any comparison. </summary>
     [PlatformFact(TestPlatform.Windows)]
-    public void ShortNamePathsOpen_Windows()
+    public void ValidatePathHandle_Opens_ShortName_Paths_Windows()
     {
         using var scratch = new ScratchSpace();
-        var file = scratch.CreateFile("a random file with a long name thats well over the short file limit.txt");
+        var file = scratch.CreateFile("a-random-file-with-a-name-of-the-8_3-short-name.txt");
 
         ArgumentException.ThrowIfNullOrEmpty(file);
 
-        var buffer = new StringBuilder(520);
-        var length = GetShortPathNameW(file, buffer, (uint)buffer.Capacity);
-        var shortPath = buffer.ToString();
+        Assert.True(file.Length <= PathLength.Max);
+
+        // A TCHAR is simply a UTF16 code unit (\UXXXX), so 1 TCHAR fits 2 bytes.
+        // PathLength.Max on Windows resolves to "260".
+        // This limit is correct when in a managed environment; .NET maps "char" and "string.Length" to UTF16 code unit.
+        // When doing native interop, manual conversion is required to ensure data is properly marshalled from unmanaged to managed contexts.
+        var shortPathBuffer = new char[PathLength.Max];
+        
+        // GetShortPathNameW returns the length (in TChars) of the UTF16 encoded string that is copied to shortPathBuffer.
+        var shortPathBufferSizeInTchars = GetShortPathNameW(file, shortPathBuffer, (uint)shortPathBuffer.Length);
+
+        // Encoding.*.GetString reads from a byte array, so the above value must be converted from TChars to bytes.
+        var shortPathBufferSizeInBytes = (int)shortPathBufferSizeInTchars * sizeof(char);
+        
+        var shortPath = new string(shortPathBuffer, 0, (int)shortPathBufferSizeInTchars);
+
+        Assert.True(shortPath is string s && 
+                    s is not null &&
+                    s.Length <= PathLength.Max);
+
+        Assert.True(Validate(shortPath, ValidationFlags.IsFile).IsValid);
 
         Skip.If(
-            condition: length == 0 || string.Equals(shortPath, file, StringComparison.OrdinalIgnoreCase), 
+            condition: shortPathBufferSizeInTchars == 0 || string.Equals(shortPath, file, StringComparison.OrdinalIgnoreCase), 
             reason: "8.3 short file names are disabled on this host."
         );
 
-        // Ensuring the short path can be opened 
+        // Ensuring the short path can be opened.
         using var result = ValidatePathHandle(shortPath, ValidationFlags.IsFile);
 
         Assert.True(result.Validation.IsValid, result.Validation.FailureReason);
