@@ -23,11 +23,12 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Xunit;
 using static SafePath.Library;
+using static SafePath.Tests.WindowsTests.WindowsDriveTestUtilities;
 
 namespace SafePath.Tests;
 
 /// <summary> These tests cover Windows 10/11 on x64. </summary>
-public sealed class WindowsTests
+public sealed partial class WindowsTests
 {
     /// <summary> The path on disk to the root directory for the boot drive where Windows is installed on the current host. </summary>
     internal static readonly string SystemRoot = Path.GetPathRoot(
@@ -329,7 +330,7 @@ public sealed class WindowsTests
 
         var psi = new ProcessStartInfo() { 
             FileName = "cmd.exe",
-            Arguments = $"/c mklink /J {junctionPath} {targetPath}",
+            Arguments = $"/c mklink /J \"{junctionPath}\" \"{targetPath}\"",
             UseShellExecute = false, 
             CreateNoWindow = true, 
             RedirectStandardOutput = true, 
@@ -407,6 +408,256 @@ public sealed class WindowsTests
         Assert.Contains("regular", result.Validation.FailureReason);
     }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint GetShortPathNameW(string longPath, StringBuilder shortPath, uint bufferLength);
+    /// <summary> A native call to <c>GetShortPathNameW</c> on Windows 10/11 hosts.</summary>
+    /// <remarks>Reference: https://learn.microsoft.com/en-us/windows/win32/api/FileAPI/nf-fileapi-getshortpathnamew </remarks>
+    /// <param name="longPath"></param>
+    /// <param name="shortPath">A pointer to a buffer to receive the null-terminated short form of the path that <paramref name="longPath"/> specifies.</param>
+    /// <param name="bufferLength">The size of the buffer that lpszShortPath points to, in TCHARs, (1 TCHAR fits 2 bytes).</param>
+    /// <returns>If the function succeeds, the return value is the length, in TCHARs, of the string that is copied to lpszShortPath, not including the terminating null character.
+    /// 
+    /// If the lpszShortPath buffer is too small to contain the path, the return value is the size of the buffer, in TCHARs, that is required to hold the path and the terminating null character.
+    /// 
+    /// If the function fails for any other reason, the return value is zero.
+    /// </returns>
+    [LibraryImport("kernel32.dll", EntryPoint = "GetShortPathNameW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint GetShortPathNameW(string longPath, [Out]char[] shortPath, uint bufferLength);
+
+    
+    /// <summary> Ensures <see cref="ValidatedHandleResult"/> rejects both mapped network shares and virtual drives. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void ValidatePathHandle_Rejects_Mapped_Network_And_Virtual_Drives_Windows()
+    {
+        using var scratch = new ScratchSpace();
+        string targetDir = Path.Combine(scratch.RootDirectory, "targetDir");
+        scratch.CreateDirectory(targetDir);
+
+        string targetFile = Path.Combine(targetDir, "targetFile.txt");
+        scratch.CreateFile(targetFile, content: "test");
+
+        string? virtualDriveRoot = null;
+        string? mappedDriveRoot = null;
+
+        try
+        {
+            virtualDriveRoot = CreateVirtualDrive(targetDir);
+            string virtualFilePath = Path.Combine(virtualDriveRoot, "virtualFile.txt");
+
+            using var virtualDriveResult = ValidatePathHandle(
+                path: virtualFilePath,
+                requested: ValidationFlags.IsFile,
+                access: FileAccess.Read,
+                rejectSubscriptChars: false
+            );
+
+            Assert.False(virtualDriveResult.Validation.IsValid);
+            Assert.Null(virtualDriveResult.Handle);
+
+            mappedDriveRoot = CreateMappedNetworkDrive(targetDir);
+            if (mappedDriveRoot is not null)
+            {
+                string mappedFilePath = Path.Combine(mappedDriveRoot, "mappedFile.txt");
+
+                using var mappedResult = ValidatePathHandle(
+                    path: mappedFilePath,
+                    requested: ValidationFlags.IsFile,
+                    access: FileAccess.Read,
+                    rejectSubscriptChars: false
+                );
+
+                Assert.False(mappedResult.Validation.IsValid);
+                Assert.Null(mappedResult.Handle);
+            }
+        }
+        finally
+        {
+            RemoveNetworkOrVirtualDrive(virtualDriveRoot, isVirtual: true);
+            RemoveNetworkOrVirtualDrive(mappedDriveRoot, isVirtual: false);
+        }
+    }
+
+    /// <summary>
+    /// This class contains various functions that provide extended utility ontop of the .NET 10 BCL, specifically for drive I/O operations on Windows 10/11 hosts.
+    /// </summary>
+    internal static class WindowsDriveTestUtilities
+    {
+        
+        /// <summary> Creates a virtual drive using an unassigned drive letter. </summary>
+        /// <param name="targetDirectory"></param>
+        /// <returns></returns>
+        internal static string CreateVirtualDrive(string targetDirectory)
+        {
+            string driveLetter = GetUnusedDriveLetter();
+            string driveRoot = $"{driveLetter}:\\";
+
+            if(!TryRunProcessAndReturnOutput("subst.exe", $"{driveLetter}: \"{targetDirectory}\"", out string output)) {
+                throw new InvalidOperationException($"Failed to create a virtual drive on: '{driveRoot}' {Environment.NewLine}Error: {output}");
+            }
+
+            return driveRoot;
+        }
+
+        /// <summary>
+        /// Creates a mapped network drive for <paramref name="targetDirectory"/>
+        /// </summary>
+        /// <param name="targetDirectory">The directory whose contents will be mapped to a network drive/share.</param>
+        /// <returns>The path to the mapped network drive, or null, if a failure occurred due to missing UAC permissions.</returns>
+        internal static string? CreateMappedNetworkDrive(string targetDirectory)
+        {
+            string shareName = $"SafePathShare_{Guid.NewGuid():N}";
+            string driveLetter = GetUnusedDriveLetter();
+            string driveRoot = $"{driveLetter}:\\";
+            string uncSharePath = $"\\\\127.0.0.1\\{shareName}";
+
+            // On Windows 10/11 'net.exe share' and 'net.exe use' both require elevated/administrative permissions.
+            // If the host did not provide these permissions, the null return value ensures any calling tests are skipped.
+
+            if (!TryRunProcess("net.exe", $"share {shareName}=\"{targetDirectory}\" /grant:Everyone,READ")) {
+                return null;
+            }
+
+            if (!TryRunProcess("net.exe", $"use {driveLetter}: \"{uncSharePath}\"")) {
+                TryRunProcess("net.exe", $"share {shareName} /delete /y");
+                return null;
+            }
+
+            return driveRoot;
+        }
+
+        /// <summary>
+        /// Removes the provided network or virtual drive.
+        /// </summary>
+        /// <param name="driveRoot">The path to the root of the drive to delete/unmap.</param>
+        /// <param name="isVirtual">Whether or not <paramref name="driveRoot"/> is a virtual drive or not.</param>
+        internal static void RemoveNetworkOrVirtualDrive(string? driveRoot, bool isVirtual)
+        {
+            if (string.IsNullOrEmpty(driveRoot)) { return; }
+
+            string driveLetter = driveRoot.TrimEnd('\\').TrimEnd(':');
+
+            if (isVirtual) {
+                TryRunProcess("subst.exe", $"{driveLetter}: /d");
+                return;
+            }
+
+            TryGetLocalShareName(driveLetter, out string? shareName);
+            
+            TryRunProcess("net.exe", $"use {driveLetter}: /delete /y");
+
+            if (!string.IsNullOrEmpty(shareName)) {
+                TryRunProcess("net.exe", $"share {shareName} /delete /y");
+            }
+        }
+
+        /// <summary>
+        /// Queries the active drives on the current Windows 10/11 host using <see cref="DriveInfo.GetDrives()"/>. <br/>
+        /// 
+        /// Starting with <c>Z</c> and working up to <c>A</c>, the first unassigned letter is used. <br/>
+        ///     
+        /// If all 26 alphabetical characters are assigned to physical, virtual, or network drives, an <see cref="InvalidOperationException"/> is thrown.
+        /// </summary>
+        /// <returns>The unassigned Windows drive, if no exception is thrown. </returns>
+        /// <exception cref="InvalidOperationException"></exception>
+        internal static string GetUnusedDriveLetter()
+        {
+            var used = new HashSet<char>(
+                DriveInfo.GetDrives()
+                         .Select(d => char.ToUpperInvariant(d.Name[0]))
+            );
+
+            for (char letter = 'Z'; letter >= 'A'; letter--)
+            {
+                if (!used.Contains(letter)) {
+                    return letter.ToString();
+                }
+            }
+
+            throw new InvalidOperationException("All 26 alphabetical characters are assigned to active drives.");
+        }
+
+        /// <summary>
+        /// Queries active local shares using <c>net.exe use</c>, then parses the output until the share is resolved, or there are no more entries to parse.
+        /// </summary>
+        /// <param name="driveLetter">The alphabetical character assigned to the network share. </param>
+        /// <param name="shareName">A nullable string containing either the network share's name or null, if resolution failed. </param>
+        /// <returns><c>true</c> if the network share's name was resolved, and <c>false</c> if not.</returns>
+        internal static bool TryGetLocalShareName(string driveLetter, out string? shareName)
+        {
+            shareName = default;
+            if (!TryRunProcessAndReturnOutput("net.exe", "use", out string output)) { return false; }
+
+            string prefix = $"{driveLetter}:";
+            foreach (string line in output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string trimmed = line.TrimStart();
+                if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { continue; }
+
+                int uncIndex = trimmed.IndexOf(@"\\", StringComparison.Ordinal);
+                if (uncIndex < 0) { continue; }
+
+                string uncPart = trimmed[uncIndex..].Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+                int lastSlash = uncPart.LastIndexOf('\\');
+
+                if (lastSlash >= 0 && lastSlash + 1 < uncPart.Length) {
+                    shareName = uncPart[(lastSlash + 1)..];
+                    return shareName is not null;
+                }
+            }
+
+            return shareName is not null;
+        }
+
+        /// <summary>
+        /// Calls <see cref="TryRunProcessAndReturnOutput"/>, if the call succeeds, the output is swallowed, if not it is used to throw a <see cref="InvalidOperationException"/>.  
+        /// </summary>
+        /// <param name="fileName">The filepath (or filename if in $PATH) to the binary to execute.</param>
+        /// <param name="arguments">The arguments to pass to <paramref name="fileName"/> when executed.</param>
+        /// <exception cref="InvalidOperationException"></exception>
+        internal static void RunProcess(string fileName, string arguments)
+        {
+            if (!TryRunProcessAndReturnOutput(fileName, arguments, out string output)) {
+                throw new InvalidOperationException($"{fileName} {arguments} failed: {output}");
+            }
+        }
+
+        /// <summary>
+        /// Calls <see cref="TryRunProcessAndReturnOutput"/> and discards the output. 
+        /// </summary>
+        /// <param name="fileName">The filepath (or filename if in $PATH) to the binary to execute.</param>
+        /// <param name="arguments">The arguments to pass to <paramref name="fileName"/> when executed.</param>
+        /// <returns><c>true</c> if the process exit with a zero status code, and <c>false</c> if not.</returns>
+        /// <exception cref="InvalidOperationException"></exception>
+        internal static bool TryRunProcess(string fileName, string arguments) =>
+            TryRunProcessAndReturnOutput(fileName, arguments, out _);
+
+
+        /// <summary>
+        /// Creates a <see cref="ProcessStartInfo"/> using the provided <paramref name="fileName"/> and <paramref name="arguments"/>, then runs that process and captures the output.
+        /// </summary>
+        /// <param name="fileName">The filepath (or filename if in $PATH) to the binary to execute.</param>
+        /// <param name="arguments">The arguments to pass to <paramref name="fileName"/> when executed.</param>
+        /// <returns><c>true</c> if the process exit with a zero status code, and <c>false</c> if not.</returns>
+        /// <exception cref="InvalidOperationException"></exception>
+        internal static bool TryRunProcessAndReturnOutput(string fileName, string arguments, out string output)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+
+            using var process = Process.Start(psi) ?? 
+                throw new InvalidOperationException($"Failed to start a process using: '{fileName}'.");
+
+            string stdout = process.StandardOutput.ReadToEnd();
+            string stderr = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+
+            output = string.IsNullOrWhiteSpace(stderr) ? stdout : $"{stdout}{Environment.NewLine}{stderr}".Trim();
+            return process.ExitCode == 0;
+        }
+    }   
 }
