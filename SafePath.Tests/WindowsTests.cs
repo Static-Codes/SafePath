@@ -117,7 +117,7 @@ public sealed class WindowsTests
     }
 
     /// TODO: Create [PlatformSkippableTheory] using a similar approach to [PlatformFact].
-    /// <summary> Ensures all variations of Windows Device namespace prefixes are rejected. </summary>
+    /// <summary> Ensures all variations of Windows Device namespace prefixes are reserved. </summary>
     [SkippableTheory]
     [InlineData(@"\\.\PhysicalDrive0")]
     [InlineData(@"\\?\C:\temp\file.txt")]
@@ -125,25 +125,84 @@ public sealed class WindowsTests
     [InlineData("//?/C:/temp/file.txt")]
     public void DeviceNamespaces_Are_Reserved(string path)
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "Windows device namespaces only exist on Windows.");
+        Skip.IfNot(
+            condition: OperatingSystem.IsWindows(), 
+            reason: "Windows device namespaces only exist on Windows."
+        );
         Assert.True(IsReservedPath(path));
+    }
+
+    /// <summary> Ensures that reserved Windows device names with trailing characters appended do not report as reserved. </summary>
+    /// <param name="path">The path whose reservation status is to be checked.</param>
+    [SkippableTheory]
+    [InlineData("NUL:" )]
+    [InlineData("COM1:")]
+    [InlineData("COM2:")]
+    [InlineData("COM3:")]
+    [InlineData("COM4:")]
+    [InlineData("COM5:")]
+    [InlineData("COM6:")]
+    [InlineData("COM7:")]
+    [InlineData("COM8:")]
+    [InlineData("COM9:")]
+    [InlineData("LPT1:")]
+    [InlineData("LPT2:")]
+    [InlineData("LPT3:")]
+    [InlineData("LPT4:")]
+    [InlineData("LPT5:")]
+    [InlineData("LPT6:")]
+    [InlineData("LPT7:")]
+    [InlineData("LPT8:")]
+    [InlineData("LPT9:")]
+    [InlineData("CONIN$")]
+    [InlineData("CONOUT$")]
+    public void DeviceNames_With_Trailing_Special_Characters_Are_Reserved(string path)
+    {
+        Skip.IfNot(
+            condition: OperatingSystem.IsWindows(), 
+            reason: "Windows device names are not reserved on Unix systems"
+        );
+
+        var pathIsReserved = IsReservedPath(path);
+        
+        Assert.True(pathIsReserved);
     }
 
     /// TODO: Create [PlatformSkippableTheory] using a similar approach to [PlatformFact].
     /// <summary> Ensures DOS device names are reserved. </summary>
     [SkippableTheory]
+
+    [InlineData(@"C:\work\NUL" )]
+    [InlineData(@"C:\work\COM1")]
+    [InlineData(@"C:\work\COM2")]
+    [InlineData(@"C:\work\COM3")]
+    [InlineData(@"C:\work\COM4")]
+    [InlineData(@"C:\work\COM5")]
+    [InlineData(@"C:\work\COM6")]
+    [InlineData(@"C:\work\COM7")]
+    [InlineData(@"C:\work\COM8")]
+    [InlineData(@"C:\work\COM9")]
+    [InlineData(@"C:\work\LPT1")]
+    [InlineData(@"C:\work\LPT2")]
+    [InlineData(@"C:\work\LPT3")]
+    [InlineData(@"C:\work\LPT4")]
+    [InlineData(@"C:\work\LPT5")]
+    [InlineData(@"C:\work\LPT6")]
+    [InlineData(@"C:\work\LPT7")]
+    [InlineData(@"C:\work\LPT8")]
+    [InlineData(@"C:\work\LPT9")]
     [InlineData(@"C:\work\CON")]
     [InlineData(@"C:\work\con")]
     [InlineData(@"C:\work\NUL.txt")]
     [InlineData(@"C:\work\aux.tar.gz")]
     [InlineData(@"C:\work\PRN")]
-    [InlineData(@"C:\work\COM1")]
     [InlineData(@"C:\work\LPT9.log")]
     [InlineData(@"C:\work\CON \file.txt")]
     [InlineData(@"C:\CON\work\file.txt")]
     public void Dos_DeviceNames_Are_Reserved(string path)
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "DOS device names only apply to Windows machines.");
+
         Assert.True(IsReservedPath(path));
     }
 
@@ -159,6 +218,8 @@ public sealed class WindowsTests
         Skip.IfNot(OperatingSystem.IsWindows(), "DOS device names only apply to Windows machines.");
         Assert.False(IsReservedPath(path));
     }
+
+
 
     # region Testing Unix-only functionality on Windows, to validate error handling
     
