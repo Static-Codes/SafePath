@@ -278,11 +278,7 @@ public static partial class Library
             throw new InvalidOperationException($"{nameof(rawPath)} and {nameof(fullPath)} cannot both be null in {nameof(Identify)}()");    
         }
 
-        if (rawPath?.Length > PathLength.Max) {
-            throw new PathTooLongException(
-                $"The provided path is {rawPath.Length} characters; your current host's max is {PathLength.Max} characters"
-            );
-        }
+        if (rawPath is not null && PathIsEmptyOrTooLong(rawPath, out var exception)) { throw exception!; }
 
         ValidationFlags identified = ValidationFlags.None;
 
@@ -739,6 +735,12 @@ public static partial class Library
     /// <returns><c>true</c> if the provided path is a reserved system path, otherwise <c>false</c></returns>
     public static bool IsReservedPath(string? rawPath, string? fullPath = null, bool? knownBlockDevice = null)
     {
+        // Null path characters result in truncation during marshalling for lstat(2) / statx(2).
+        // Therefore, a path containing a null char is to be rejected.
+        if (rawPath is not null && rawPath.Contains('\0')) { 
+            throw new ArgumentException("The provided path contains a null character."); 
+        }
+
         // ArgumentException should not be changed with changing the Exception type in PathLengthTests.EmptyPath_IsRejected
         if (PathIsEmptyOrTooLong(rawPath, out var exception) && string.IsNullOrEmpty(fullPath)) {
             throw new ArgumentException(exception!.Message + "  Also fullPath is null.");
@@ -872,7 +874,7 @@ public static partial class Library
         try 
         {
             if (string.IsNullOrEmpty(path)) {
-                exception = new ArgumentException($"{nameof(path)} cannot be null in {nameof(PathIsEmptyOrTooLong)}()");    
+                exception = new ArgumentException($"{nameof(path)} cannot be null in a call to {nameof(PathIsEmptyOrTooLong)}()");    
                 throw exception;
             }
 
