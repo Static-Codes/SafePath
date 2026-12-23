@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using Xunit;
 using static SafePath.Library;
@@ -29,7 +30,7 @@ namespace SafePath.Tests;
 /// These tests handle input validation/rejection (<see cref="ValidatePathHandle"/>), and flag evaluation/classification (<see cref="Validate"/>). <br/>
 /// Called by every supported <see cref="TestPlatform"/>. 
 /// </summary>
-public sealed class ValidatePathHandleTests
+public partial class ValidatePathHandleTests
 {
     /// <summary> 
     /// Ensures that a normal (regular) file, is classified as <see cref="IsFile"/> and a handle is returned for a validated regular file.
@@ -507,5 +508,189 @@ public sealed class ValidatePathHandleTests
 
         Assert.True(SafeHandleMatchesFullPath(handle, file, default));
         Assert.False(SafeHandleMatchesFullPath(handle, other, default));
+    }
+
+    /// <summary> Ensures <see cref="ValidatePathHandle"/> immediately rejects symlinks via the <c>beforeOpen</c> callback.</summary>
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
+    public void ValidatePathHandle_Rejects_Symlink_Swapped_At_Open()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("target.txt");
+        var other = scratch.CreateFile("other.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(file);
+        ArgumentException.ThrowIfNullOrEmpty(other);
+
+        using var result = ValidatePathHandle(
+            file,
+            ValidationFlags.IsFile,
+            beforeOpen: path =>
+            {
+                // Moving the file instead of re-creating it, will ensure the original inode is not reallocated.
+                File.Move(path, path + ".moved");
+                File.CreateSymbolicLink(path, other);
+                return true;
+            }
+        );
+
+        Assert.Null(result.Handle);
+        Assert.False(result.Validation.IsValid);
+        Assert.Contains("openat failed", result.Validation.FailureReason);
+        Assert.DoesNotContain("path had changed", result.Validation.FailureReason);
+    }
+
+    /// <summary>
+    /// Ensures <see cref="ValidatePathHandle"/> initially accepts a swapped regular file, and rejects it after open via the <c>beforeOpen</c> callback.
+    /// </summary>
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
+    public void ValidatePathHandle_Rejects_RegularFile_Swapped_After_Open()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("target.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(file);
+
+        using var result = ValidatePathHandle(
+            file,
+            ValidationFlags.IsFile,
+            beforeOpen: path =>
+            {
+                // Moving the file instead of re-creating it, will ensure the original inode is not reallocated.
+                File.Move(path, path + ".moved");
+                File.WriteAllText(path, "replacement");
+                return true;
+            }
+        );
+
+        Assert.Null(result.Handle);
+        Assert.False(result.Validation.IsValid);
+        Assert.Contains("path had changed", result.Validation.FailureReason);
+    }
+
+    /// <summary>
+    /// Ensures <see cref="ValidatePathHandle"/> initally accepts a swapped named pipe, and is rejected after open via the <c>beforeOpen</c> callback.
+    /// </summary>
+    [SupportedOSPlatform("freebsd")]
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("macos")]
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
+    public void ValidatePathHandle_Rejects_Fifo_Swapped_After_Open()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("target.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(file);
+
+        using var result = ValidatePathHandle(
+            file,
+            ValidationFlags.IsFile,
+            beforeOpen: path =>
+            {
+                // Moving the file instead of re-creating it, will ensure the original inode is not reallocated.
+                File.Move(path, path + ".moved");
+                scratch.CreateNamedPipeUnix(Path.GetFileName(path));
+                return true;
+            }
+        );
+
+        Assert.Null(result.Handle);
+        Assert.False(result.Validation.IsValid);
+        Assert.Contains("path had changed", result.Validation.FailureReason);
+    }
+
+    /// <summary> 
+    /// Ensures <see cref="ValidatePathHandle"/> initally accepts a swapped directory, and is rejected after open via the <c>beforeOpen</c> callback.
+    /// </summary> 
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
+    public void ValidatePathHandle_Rejects_Directory_Swapped_After_Open()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("target.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(file);
+
+        using var result = ValidatePathHandle(
+            file,
+            ValidationFlags.IsFile,
+            beforeOpen: path =>
+            {
+                // Moving the file instead of re-creating it, will ensure the original inode is not reallocated.
+                File.Move(path, path + ".moved");
+                Directory.CreateDirectory(path);
+                return true;
+            }
+        );
+
+        Assert.Null(result.Handle);
+        Assert.False(result.Validation.IsValid);
+        Assert.Contains("path had changed", result.Validation.FailureReason);
+    }
+
+    /// <summary>
+    /// Ensuring <see cref="ValidatePathHandle"/> initially accepts a swapped hard link to a target file, and then rejects it after open via the <c>beforeOpen</c> callback.
+    /// </summary>
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("macos")]
+    [SupportedOSPlatform("freebsd")]
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
+    public void ValidatePathHandle_Rejects_HardLink_Swapped_PostOpen()
+    {
+        using var scratch = new ScratchSpace();
+        var existingPath = scratch.CreateFile("target.txt");
+        var targetPath = scratch.CreateFile("other.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(existingPath);
+        ArgumentException.ThrowIfNullOrEmpty(targetPath);
+
+        using var result = ValidatePathHandle(
+            existingPath,
+            ValidationFlags.IsFile,
+            beforeOpen: path =>
+            {
+                // Moving the file instead of re-creating it, will ensure the original inode is not reallocated.
+                File.Move(path, path + ".moved");
+                var fileInfo = new FileInfo(path);
+                CreateHardLinkUnix(targetPath, path);
+                return true;
+            }
+        );
+
+        Assert.Null(result.Handle);
+        Assert.False(result.Validation.IsValid);
+        Assert.Contains("the path had changed between validation", result.Validation.FailureReason);
+    }
+
+    /// <summary>
+    /// A native link(2) call for FreeBSD 12+, macOS 12+, and all ARM64/X64 Linux machines with glibc 2.28+ or musl 1.2.5+.</summary>
+    /// <remarks>
+    /// References: <br/>
+    /// glibc: https://www.man7.org/linux/man-pages/man2/statx.2.html#HISTORY:~:text=Linux%204%2E11%2C%20glibc%202%2E28%2E <br/>
+    /// musl: https://elixir.bootlin.com/musl/v1.2.5/source/include/unistd.h#L60
+    /// macOS: https://man.freebsd.org/cgi/man.cgi?query=link&amp;apropos=0&amp;sektion=2&amp;manpath=macOS+12.7.3&amp;format=html
+    /// FreeBSD: https://man.freebsd.org/cgi/man.cgi?query=link&amp;apropos=0&amp;sektion=2&amp;manpath=FreeBSD+15.2-RELEASE&amp;format=html
+    /// docs: https://aquasecurity.github.io/tracee/v0.16/docs/events/builtin/syscalls/link/#arguments
+    /// </summary>
+    /// <param name="oldpath">Path to existing file. </param>
+    /// <param name="newpath">Path to create the link at.</param>
+    /// <returns>An exit code, zero for a successful call, and non-zero if an error occurred.</returns>
+    [LibraryImport("libc", EntryPoint = "link", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int LinkNative(string oldpath, string newpath);
+
+
+    /// <summary>
+    /// The BCL in .NET 10 doesn't ship with support for creating hard links, this was introduced in .NET 11 Preview 4. <br/>
+    /// This implementation mirrors the Unix interop put forth in https://github.com/dotnet/runtime/pull/120041
+    /// </summary>
+    /// <param name="existingPath">The existing path whose entry (inode or file id) will be linked to <paramref name="targetPath"/></param>
+    /// <param name="targetPath">The path for the created hard link.</param>
+    /// <exception cref="IOException"/>
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("macos")]
+    [SupportedOSPlatform("freebsd")]
+    internal static void CreateHardLinkUnix(string existingPath, string targetPath)
+    {
+        if (LinkNative(existingPath, targetPath) != 0) {
+            throw new IOException($"link(2) failed with errno {Marshal.GetLastPInvokeError()}");
+        }
     }
 }
