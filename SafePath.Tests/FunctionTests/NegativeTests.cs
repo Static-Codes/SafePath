@@ -91,7 +91,7 @@ public class NegativeTests
         Assert.False(IsBlockDevice("/usr/bin"));
     }
     
-    [SkippableFact]
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     [UnsupportedOSPlatform("windows")]
     public void OptionalDirectoryIsNotReservedUnix() 
     {
