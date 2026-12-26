@@ -52,9 +52,12 @@ public static partial class PathLength
     private const int PATH_MAX = 260;
 
     /// <summary>
-    /// Queries the current operating system and returns the appropriate path length. <br/>
+    /// Queries the current host platform and returns the appropriate path length. <br/>
     /// If the current host platform is not supported, a <see cref="PlatformNotSupportedException"/> is thrown.
     /// </summary>
+    /// <param name="path">The path to use for determination</param>
+    /// <returns>A <see cref="long"/> representing the max path length for the current host. </returns>
+    /// <exception cref="PlatformNotSupportedException"/>
     private static long GetMaxPathLength(string? path = null)
     {
         // If no path is provided for lookup, the cwd is used via the '.' alias.
