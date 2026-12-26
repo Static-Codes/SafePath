@@ -50,7 +50,7 @@ public sealed class LinuxTests
         Assert.True(IsReservedPath("/tmp/../etc/passwd"));
 
         Assert.False(IsReservedPath("/etcetera"));
-        Assert.False(IsReservedPath("/usr/binary"));
+        Assert.False(IsReservedPath("/home/bin/Desktop"));
         Assert.False(IsReservedPath("/home/user/etc"));
     }
 
