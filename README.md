@@ -10,6 +10,11 @@ Coming in at only 40.4 kilobytes when compiled, it's small but powerful.
 | FreeBSD 12+                                                                    | x64 + ARM64     |
 | Linux 4.11+ (**glibc 2.28**+ or **musl 1.2.5**+)                 | x64 + ARM64     |
 
+* Note: WSL2 is also supported assuming the chosen distro has:
+    - Linux Kernel 4.11+
+    - Glibc 2.28+ or Musl 1.2.4+
+    - libicu
+
 ## Usage
 ```cs
 // The following example validates that the Unix user binary directory is indeed:
