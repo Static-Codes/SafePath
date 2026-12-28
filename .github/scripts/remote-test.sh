@@ -105,15 +105,16 @@ if [ -n "$FILTER" ]; then
     *"[ ]"*) VSTEST_FILTER=$FILTER ;;
     *)
       old_ifs=$IFS
-      set -f                       # the split words must not glob
+      old_args="$@"
+      set -f
       IFS=','
-      # shellcheck disable=SC2086  # splitting on commas is the whole point
+      # shellcheck disable=SC2086
       set -- $FILTER
       IFS=$old_ifs
       set +f
       for name do
-        name=${name%%[! ]*}        # trim leading spaces
-        name=${name##*[! ]}        # trim trailing spaces
+        while [ "${name# }" != "$name" ]; do name=${name# }; done
+        while [ "${name% }" != "$name" ]; do name=${name% }; done
         [ -n "$name" ] || continue
         if [ -n "$VSTEST_FILTER" ]; then
           VSTEST_FILTER="$VSTEST_FILTER|FullyQualifiedName~$name"
@@ -121,7 +122,9 @@ if [ -n "$FILTER" ]; then
           VSTEST_FILTER="FullyQualifiedName~$name"
         fi
       done
+      set -- $old_args
       ;;
+
   esac
   if [ -z "$VSTEST_FILTER" ]; then
     echo "ERROR: filter '$FILTER' contains no test names"
