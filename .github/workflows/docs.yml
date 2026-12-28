@@ -1,0 +1,135 @@
+name: Generate docs
+
+# Manual only, so documentation is never regenerated (or published) by accident.
+# Replaces docs/make and docs/make-dev: same doxygen invocation, run from the
+# library folder so the relative paths inside the Doxyfiles resolve identically.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which docs to build (lib = public API, dev = includes private members)"
+        type: choice
+        options: [both, lib, dev]
+        default: both
+      strict:
+        description: "Fail the run if doxygen reports any warning"
+        type: boolean
+        default: false
+      commit:
+        description: "Commit the generated docs back to the branch this run was started from"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ## The documentation files were built using a debian only release of doxygen.
+  DOXYGEN_VERSION: "1.18.0"
+
+jobs:
+  docs:
+    runs-on: debian-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Installing doxygen ${{ env.DOXYGEN_VERSION }}
+        run: |
+          set -euo pipefail
+          tag="Release_${DOXYGEN_VERSION//./_}"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/doxygen.tgz" \
+            "https://github.com/doxygen/doxygen/releases/download/${tag}/doxygen-${DOXYGEN_VERSION}.linux.bin.tar.gz"
+          mkdir -p "$HOME/doxygen"
+          tar -xzf "$RUNNER_TEMP/doxygen.tgz" -C "$HOME/doxygen" --strip-components=1
+          echo "$HOME/doxygen/bin" >> "$GITHUB_PATH"
+
+      - name: Build docs
+        env:
+          TARGET: ${{ inputs.target }}
+          STRICT: ${{ inputs.strict }}
+        run: |
+          set -euo pipefail
+          doxygen --version
+
+          # Same working directory docs/make uses (cd ../SafePath from docs/).
+          cd SafePath
+
+          total_warnings=0
+          summary="$GITHUB_STEP_SUMMARY"
+          { echo "### Doxygen $DOXYGEN_VERSION"; echo; echo "| Target | HTML pages | Warnings |"; echo "|---|---|---|"; } >> "$summary"
+
+          build() {
+            local out="$1" cfg="$2"
+            [ -f "../docs/$cfg" ] || { echo "::error::docs/$cfg not found (is docs/ committed?)"; exit 1; }
+
+            # Start clean so pages for renamed/deleted symbols don't linger.
+            rm -rf "../docs/$out"
+
+            local log="$RUNNER_TEMP/doxygen-$out.log"
+            doxygen "../docs/$cfg" 2>&1 | tee "$log"      # pipefail: doxygen's exit code still fails the step
+
+            local pages
+            pages=$(find "../docs/$out" -name '*.html' 2>/dev/null | wc -l)
+            if [ "$pages" -eq 0 ]; then
+              echo "::error::doxygen produced no HTML for '$out'"; exit 1
+            fi
+
+            # Warnings from the code, excluding config-compat noise from the 1.19.0-stamped Doxyfile.
+            local warns
+            warns=$(grep -i 'warning:' "$log" | grep -vc 'ignoring unsupported tag' || true)
+            total_warnings=$((total_warnings + warns))
+
+            # Surface each warning as an annotation on the offending line.
+            grep -E ': warning: ' "$log" | sed -E "s#^${GITHUB_WORKSPACE}/##" \
+              | sed -E 's#^([^:]+):([0-9]+): warning: (.*)$#::warning file=\1,line=\2::\3#' \
+              | grep '^::warning' || true
+
+            echo "| $out | $pages | $warns |" >> "$summary"
+          }
+
+          case "$TARGET" in
+            library)  build library Doxyfile ;;
+            maintainers)  build maintainers Doxyfile-Maintainers ;;
+            both) build library Doxyfile; build maintainers Doxyfile-Maintainers ;;
+          esac
+
+          if [ "$STRICT" = "true" ] && [ "$total_warnings" -gt 0 ]; then
+            echo "::error::strict mode: doxygen reported $total_warnings warning(s)"
+            exit 1
+          fi
+
+      - name: Upload docs
+        uses: actions/upload-artifact@v4
+        with:
+          name: safepath-docs
+          path: |
+            docs/library
+            docs/maintainers
+          if-no-files-found: error
+
+      - name: Commit generated docs
+        if: ${{ inputs.commit && github.ref_type == 'branch' }}
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          paths=()
+          [ -d docs/library ] && [ "$TARGET" != library ] && paths+=(docs/library)
+          [ -d docs/maintainers ] && [ "$TARGET" != library ] && paths+=(docs/maintainers)
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- "${paths[@]}"
+
+          if git diff --cached --quiet; then
+            echo "Docs are already up to date."
+            exit 0
+          fi
+          git commit -m "docs: regenerate ${TARGET} documentation"
+          git push
