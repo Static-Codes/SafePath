@@ -18,14 +18,16 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+using SafePath.Tests.Shared;
 using System.Runtime.Versioning;
 using Xunit;
 using static SafePath.Library;
 
-namespace SafePath.Tests;
 
-/// <summary> These tests cover FreeBSD 12+ both x64 and ARM64. </summary>
-public sealed class FreeBsdTests
+namespace SafePath.Tests.FreeBSD;
+
+/// <summary> These tests cover the public API surface of SafePath for FreeBSD 12+ on both x64 and ARM64. </summary>
+public sealed class PublicApiTests
 {
 
     /// <summary> FreeBSD ships a <c>/rescue</c> directory that needs to be classified as a reserved system path. </summary>
@@ -54,6 +56,7 @@ public sealed class FreeBsdTests
 
     /// <summary> See comments on <see cref="LiveTests.DevNull_Is_A_CharacterDevice"/>. </summary>
     [PlatformFact(TestPlatform.FreeBSD)]
+    [UnsupportedOSPlatform("windows")]
     public void DevNull_Is_A_CharacterDevice_FreeBSD() => LiveTests.DevNull_Is_A_CharacterDevice();
 
     /// <summary> See comments on <see cref="LiveTests.NamedPipe_Is_ProperlyClassified"/>.  </summary>

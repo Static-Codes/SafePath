@@ -18,23 +18,46 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
+using static SafePath.Library.OpenAt2Native;
 
 namespace SafePath;
 
-/// Extension functionality for <see cref="Library"/>.
+/// Cross-platform handle validation logic to ensure the file associated with the provided path was not swapped. <br/>            
+/// <list type="termdef">
+///     <item>
+///         <term><b>Windows</b></term>
+///         <description>Uses <see cref="FileIdInfo.Identifier"/>.</description>
+///     </item>
+///     <item>
+///         <term><b>Unix/Linux: </b></term>
+///         <description>Uses <see cref="Stat.st_ino"/>.</description>
+///     </item>
+/// </list>
 public static partial class Library
 {
     private static readonly Lazy<bool> _isGlibc = new(DetectGlibc);
     private static readonly Lazy<bool> _isMusl = new(DetectMusl);
+
+    [UnsupportedOSPlatform("windows")]
+    private static readonly Lazy<Version> _kernelVersion = new(Environment.OSVersion.Version);
 
     /// <summary> Whether or not the current host is a linux machine using musl libc. </summary>
     internal static bool IsMusl => _isMusl.Value;
 
     /// <summary> Whether or not the current host is a linux machine using GNU libc. </summary>
     internal static bool IsGlibc => _isGlibc.Value;
+
+    /// <summary> A <see cref="Version"/> object representing the current Unix-like or Linux kernel version. </summary>
+    /// <exception cref="PlatformNotSupportedException"/>
+    [UnsupportedOSPlatform("windows")]
+    internal static Version KernelVersion => _kernelVersion.Value;
+
+    /// <summary> Whether or not the current machine is running a modern Linux kernel (5.6 and newer). </summary>
+    internal static bool IsModernLinuxKernel => OperatingSystem.IsLinux() && KernelVersion >= new Version(major: 5, minor: 6);
 
     /// <summary>
     /// Determines whether or not the current host is a linux machine using GNU libc.
@@ -78,13 +101,29 @@ public static partial class Library
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
     }
+
+    /// <summary>
+    /// This function is assigned to <c>beforeOpen</c> if <see cref="ValidatePathHandle"/> is called without <c>beforeOpen</c> defined. 
+    /// </summary>
+    /// <param name="path">The path to re-validate before it's handle is opened.</param>
+    /// <returns></returns>
+    /// <exception cref="InvalidOperationException"></exception>
+    private static bool BeforeOpen(string path)
+    {
+        var flags = ValidationFlags.IsFile;
+        var result = Validate(path, flags);
+
+        return !result.Identified.HasFlag(ValidationFlags.IsPipe);
+    }
+
+    /// <summary> Represents the result of a call to <see cref="ValidatePathHandle"/> </summary>
     /// <remarks> 
-    /// The caller inherits <c>Handle</c> when its non-null. <br/>
+    /// The caller inherits <paramref name="Handle"/> when its non-null. <br/>
     /// Please ensure this record (or it's handle) are properly disposed of after execution. 
     /// </remarks>
     /// <param name="Validation">
     /// The result of the validation attempt. <br/>
-    /// Note: <c>Validation.IsValid</c> is true ONLY if <c>Handle</c> is not null.
+    /// Note: <see cref="PathValidationResult.IsValid"/> is <c>true</c> ONLY if <paramref name="Handle"/> is not null.
     /// </param>
     /// <param name="Handle">
     /// A handle associated with the object that was validated, or null if validation failed.
@@ -108,50 +147,43 @@ public static partial class Library
     /// <item><b>Post-classification validation</b> using <c>lstat(2)</c> / <c>statx(2)</c> on the <c>SafeFileHandle</c> associated with the path.</item>
     /// <br/><br/>
     /// <b>Note:</b> Post-classification operations will fail if the filetype, device and inode don't match; 
-    /// this is checked by <see cref="SafeHandleMatchesFullPath"/>.<br/><br/>
+    /// this is checked by <see cref="SafeFileHandleMatchesFullPath"/>.<br/><br/>
     /// </list>
     /// 
     /// <b>Windows:</b> <br/>
     /// The following applies:
     /// <list type="bullet"> 
-    /// <item>The final path of the <c>SafeFileHandle</c> must match the provided full path; this ensures symlink pass-throughs are rejected.</item>
+    /// <item>The handle's volume serial number and 128-bit file ID must match those recorded at classification.</item>
+    /// <item>The final path of the <c>SafeFileHandle</c> must match the provided full path; this ensures linked parents are rejected.</item>
     /// <item>Only regular files are opened; Directories, named pipes, sockets, devices, and symlinks are rejected.</item>
     /// <item>A path swapped for a named pipe can still block the open call; To avoid this, the disk file is never accessed. </item>
     /// 
     /// 
     /// <b>Notes:</b> 
-    /// <item><c>ValidatePathHandle</c> follows symlinks because <c>File.OpenHandle</c> has no *NOFOLLOW FileOptions. </item>
+    /// <item>A link in the final component is opened as the link itself and refused. </item>
     /// <item>
-    /// To work around this, <see cref="SafeHandleMatchesFullPath"/> discards the path if it was swapped for a symlink 
-    /// between it's collection (<c>Validate()</c>) and opening via <c>ValidatePathHandle()</c>.
+    /// Linked parents are still followed by the open call, and only rejected afterwards by <see cref="SafeFileHandleMatchesFullPath"/>.
     /// </item>
     /// </list>
     /// </remarks>
     /// <param name="path">The path to use for determination, and to open.</param>
     /// <param name="requested">The desired <c>ValidationFlags</c> to compare against the provided path.</param>
     /// <param name="access">The access requested on the handle, if not provided, defaults to read.</param>
-    /// <param name="rejectSubscriptChars">
-    /// Whether or not subscript characters should be rejected outright, with no exceptions; if not provided, defaults to <c>false</c>.</param>
+    /// <param name="rejectSubAndSuperscriptChars">
+    /// Whether or not subscript and superscript chars should be rejected outright, with no exceptions; defaults to <c>false</c>.
+    /// </param>
+    /// <param name="beforeOpen">An action that is to be invoked before opening the validated handle. </param>
     /// <returns>A <see cref="ValidatedHandleResult"/>, whose handle is only set if every check passed.</returns>
     /// <exception cref="ArgumentException"></exception>
     public static ValidatedHandleResult ValidatePathHandle(
         string path, 
         ValidationFlags requested, 
         FileAccess access = FileAccess.Read, 
-        bool rejectSubscriptChars = false
+        bool rejectSubAndSuperscriptChars = false,
+        Func<string, bool>? beforeOpen = null
     )
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-
-        if (rejectSubscriptChars && HasSubscriptChars(path)) { 
-            throw new ArgumentException("The provided path contains invalid subscript character(s)"); 
-        }
-
-        // Null path characters result in truncation during marshalling for lstat(2) / statx(2).
-        // Therefore, a path containing a null char is to be rejected.
-        if (path.Contains('\0')) { 
-            throw new ArgumentException("The provided path contains a null character."); 
-        }
+        RunPreValidationChecks(path, requested, rejectSubAndSuperscriptChars);
 
         TryGetFullPath(path, out string? fullPath);
 
@@ -173,32 +205,48 @@ public static partial class Library
         
         if (!identity.Exists) { return FailedValidationResult(requested, identified, fullPath, "the path does not exist"); }
 
+
         if (identity.IsSymlink || identity.FileType != UnixFileType.RegularFile)
         {
-            var found = identity.IsSymlink ? "a symlink" : identity.FileType.ToString();
+            var found = identity.IsSymlink
+                ? (identity.SymlinkParent is not null
+                    ? $"a symlinked parent ({identity.SymlinkParent})"
+                    : "a symlink")
+                : identity.FileType.ToString();
             return FailedValidationResult(requested, identified, fullPath, $"only regular files can be opened, found {found}");
         }
 
+        beforeOpen ??= BeforeOpen;
+
         SafeFileHandle? handle = null;
+
+        var keepHandle = false;
+
         try
         {
-            handle = File.OpenHandle(
-                path: fullPath, 
-                mode: FileMode.Open, 
-                access, 
-                share: FileShare.ReadWrite | FileShare.Delete, FileOptions.None
-            );
+            if (!beforeOpen(fullPath)) {
+                return FailedValidationResult(requested, identified, fullPath, "rejected by beforeOpen");
+            }
 
-            if (!SafeHandleMatchesFullPath(handle, fullPath, identity))
+            var assignmentResult = AssignHandle(fullPath, requested, identified, out handle, access);
+            
+            if (assignmentResult is not null) { return assignmentResult; }
+            
+            if (!SafeFileHandleMatchesFullPath(handle, fullPath, identity))
             {
-                handle.Dispose();
+                handle?.Dispose();
                 var reason = "the path had changed between validation and opening; The handle was safely disposed";
                 return FailedValidationResult(requested, identified, fullPath, reason);
             }
 
-            return new ValidatedHandleResult(new PathValidationResult(true, requested, identified, fullPath, null), handle);
+            keepHandle = true;
+
+            return new ValidatedHandleResult(
+                new PathValidationResult(true, requested, identified, fullPath, null), 
+                handle
+            );
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             #if DEBUG
                 Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(ValidatePathHandle)}(\"{path}\")");
@@ -208,7 +256,164 @@ public static partial class Library
             handle?.Dispose();
             return FailedValidationResult(requested, identified, fullPath, $"the file could not be opened ({ex.GetType().Name})");
         }
+
+        finally
+        {
+            // Preventing a mem leak on Windows hosts.
+            if (!keepHandle) { handle?.Dispose(); }
+        }
     }
+
+    /// <summary> Runs the shared pre-validation checks for <see cref="Validate"/> and <see cref="ValidatePathHandle"/>. </summary>
+    /// <remarks> An exception is thrown if one of the pre-validation checks are failed. </remarks>
+    /// <param name="path"></param>
+    /// <param name="requested"></param>
+    /// <param name="rejectSubAndSuperscriptChars"></param>
+    /// <exception cref="ArgumentException"></exception>
+    /// <exception cref="InvalidCastException"></exception>
+    internal static void RunPreValidationChecks(string path, ValidationFlags requested, bool rejectSubAndSuperscriptChars)
+    {
+        // Null path characters result in truncation during marshalling for lstat(2) / statx(2).
+        // Therefore, a path containing a null char is to be rejected.
+        if (path.Contains('\0')) { 
+            throw new ArgumentException("The provided path contains a null character."); 
+        }
+
+        if (PathIsEmptyOrTooLong(path, out var exception)) {
+            throw exception!;
+        } 
+        
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        if (WindowsPathHasRejectedChars(path, rejectSubAndSuperscriptChars)) { 
+            throw new ArgumentException("The provided path contains invalid subscript character(s)"); 
+        }
+
+        // Ensuring invalid bits cast as ValidationFlag(s) are rejected.
+        if (RequestedFlagsAreInvalid(requested)) {
+            throw new InvalidCastException("An invalid value was cast as a ValidationFlags.");
+        }
+    }
+
+    /// <summary> Attempts to assigns <paramref name="handle"/> using <paramref name="fullPath"/>. </summary>
+    /// <remarks> Workflow: <br/>
+    /// <list type="bullet">
+    /// <item> <b>Windows 10/11</b>: Calls <see cref="TryOpenHandleNoFollow"/> which doesnt follow a symlink in the final path. </item>
+    /// <item> <b>macOS 12+</b>: Calls <see cref="OpenAtManaged(string, int?, out SafeFileHandle)"/> using <see cref="O_NOFOLLOW_ANY"/>. </item>
+    /// <item> <b>FreeBSD 12+</b>: Calls <see cref="OpenAtManaged(string, FileAccess, out SafeFileHandle)"/> using <paramref name="access"/>. </item>
+    /// <item> <b>Linux 5.6+</b>: Calls <see cref="OpenAt2Managed"/> using <c><see cref="RESOLVE_NO_SYMLINKS"/></c>. </item>
+    /// <item> <b>Linux 5.5 and older</b>: Calls <see cref="OpenAtManaged(string, FileAccess, out SafeFileHandle)"/> using <paramref name="access"/>. </item>
+    /// </list>
+    /// </remarks>
+    /// <param name="fullPath">The path to use for determination, and to open.</param>
+    /// <param name="requested">The desired <c>ValidationFlags</c> to compare against the provided path.</param>
+    /// <param name="identified">The <c>ValidationFlags</c> that apply to the provided <paramref name="fullPath"/></param>
+    /// <param name="handle">The handle resolved from the provided path, or null if an error occurs.</param>
+    /// <param name="access">The access requested on the handle, if not provided, defaults to read.</param>
+    /// <returns>A <see cref="ValidatedHandleResult"/> if <paramref name="handle"/> couldn't be assigned to, otherwise null.</returns>
+    private static ValidatedHandleResult? AssignHandle(
+        string fullPath, 
+        ValidationFlags requested, 
+        ValidationFlags identified,
+        out SafeFileHandle? handle,
+        FileAccess access = FileAccess.Read
+    )
+    {
+        // Windows 10/11
+        if (OperatingSystem.IsWindowsVersionAtLeast(10)) {
+            var errorNumber = OpenForAccessWindows(fullPath, access, out handle);
+
+            if (errorNumber != 0) {
+                var reason = errorNumber switch
+                {
+                    (int)ERROR_FILE_NOT_FOUND or (int)ERROR_PATH_NOT_FOUND => "the path no longer exists",
+                    ERROR_ACCESS_DENIED => "access was denied",
+                    ERROR_CANT_ACCESS_FILE => "the path had changed between validation and opening; it is now a link or cannot be opened",
+                    _ => $"CreateFileW failed with Windows error {errorNumber}"
+                };
+                return FailedValidationResult(requested, identified, fullPath, reason);
+            }
+        } 
+
+        // macOS 12+
+        else if (OperatingSystem.IsMacOSVersionAtLeast(12))
+        {
+            var openPath = fullPath;
+
+            // O_NOFOLLOW_ANY will cause openat(2) to reject any path that contains symlink:
+            var flags = (GetUnixOpenFlags(access) & ~O_NOFOLLOW) | O_NOFOLLOW_ANY;
+            var errorNumber = OpenAtManaged(openPath, flags, out handle);
+
+            if (errorNumber != 0) {
+                var reason = errorNumber switch
+                {
+                    ENOENT => "the path no longer exists",
+                    EPERM or EACCES => "access was denied",
+                    _ => $"openat failed with errno {errorNumber}"
+                };
+                return FailedValidationResult(requested, identified, fullPath, reason);
+            }
+        }
+
+        // Linux 5.6+.
+        else if (IsModernLinuxKernel)
+        {
+            var how = new OpenHow() {
+                flags = (ulong)GetUnixOpenFlags(access),
+                resolve = RESOLVE_NO_SYMLINKS
+            };
+
+            #pragma warning disable CA1416 // Validate platform compatibility
+            
+            var errorNumber = OpenAt2Managed(fullPath, ref how, out handle);
+            
+            #pragma warning restore CA1416 // Validate platform compatibility
+
+            // If for some reason openat2(2) is unavailable via syscall on Linux 5.6+ then
+            // Library.OpenAtManagedByWalking is used as a runtime safe fallback.
+            if (errorNumber == ENOSYS) {
+                #pragma warning disable CA1416 // Validate platform compatibility
+                
+                errorNumber = OpenAtManagedByWalking(fullPath, access, out handle);
+
+                #pragma warning restore CA1416 // Validate platform compatibility
+            }
+
+            if (errorNumber != 0) {
+                var reason = errorNumber switch
+                {
+                    ENOENT => "the path no longer exists",
+                    EPERM or EACCES => "access was denied",
+                    _ => $"openat failed with errno {errorNumber}"
+                };
+                return FailedValidationResult(requested, identified, fullPath, reason);
+            }    
+        }
+
+        // FreeBSD or Linux 5.5 and older
+        else 
+        {
+
+            #pragma warning disable CA1416 // Validate platform compatibility
+            
+            var errorNumber = OpenAtManagedByWalking(fullPath, access, out handle);
+            
+            #pragma warning restore CA1416 // Validate platform compatibility
+
+            if (errorNumber != 0) {
+                var reason = errorNumber switch
+                {
+                    ENOENT => "the path no longer exists",
+                    EPERM or EACCES => "access was denied",
+                    _ => $"openat failed with errno {errorNumber}"
+                };
+                return FailedValidationResult(requested, identified, fullPath, reason);
+            }
+        }
+
+        return null;
+    }
+
 
     /// <summary> Builds a <see cref="ValidatedHandleResult"/> object to gracefully handle failed validation attempts.</summary>
     /// <remarks> This object will have a null handle, caller bewarned. </remarks>
@@ -231,7 +436,8 @@ public static partial class Library
 
     /// <summary> 
     /// <b>Windows:</b><br/>
-    /// Returns <c>true</c> if: The <paramref name="handle"/>'s final path matches <paramref name="fullPath"/>.
+    /// Returns <c>true</c> if: The <paramref name="handle"/>'s volume serial number and file ID match <paramref name="identity"/>, 
+    /// and its final path matches <paramref name="fullPath"/>.
     /// <br/><br/>
     /// <b>Unix-like:</b><br/>
     /// Returns <c>true</c> if:<br/>
@@ -244,7 +450,7 @@ public static partial class Library
     /// <remarks>
     /// <b>Unix-Like:</b> The <paramref name="handle"/> must be a <see cref="UnixFileType.RegularFile"/> 
     /// with the same Dev and Ino values as <paramref name="identity"/>. <br/>
-    /// <b>Windows:</b> The final path of the <paramref name="handle"/> must resolve to <paramref name="fullPath"/>.
+    /// <b>Windows:</b> The file ID must match, and the final path of the <paramref name="handle"/> must resolve to <paramref name="fullPath"/>.
     /// This is checked using <see cref="TryGetSafeFileHandleFinalPathWindows"/> and <see cref="TryGetFullWindowsPath"/> respectively. <br/><br/>
     /// <b>Notes:</b> 
     /// <list type="bullet"> 
@@ -255,17 +461,35 @@ public static partial class Library
     /// <param name="handle">The <c>SafeFileHandle</c> that was just opened by <see cref="ValidatePathHandle"/>.</param>
     /// <param name="fullPath">The absolute path that was opened by <see cref="ValidatePathHandle"/>.</param>
     /// <param name="identity">The <see cref="PathIdentity"/> resolved before calling <see cref="ValidatePathHandle"/>.</param>
-    internal static bool SafeHandleMatchesFullPath(SafeFileHandle handle, string fullPath, PathIdentity identity)
+    internal static bool SafeFileHandleMatchesFullPath(SafeFileHandle? handle, string fullPath, PathIdentity identity)
     {
+        if (handle is null) { return false; }
+
         // Checks that a newly opened handle's final path matches "fullPath".
         if (OperatingSystem.IsWindows())
         {
-            var received = TryGetSafeFileHandleFinalPathWindows(handle);
-            var expected = TryGetFullWindowsPath(fullPath);
+            // If Ino is 0, then no identity was provided by Windows for the path.
+            if (identity.Ino == 0 || identity.Dev == 0) { return false; }
 
-            return received is not null && 
-                   expected is not null && 
-                   string.Equals(received, expected, StringComparison.OrdinalIgnoreCase);
+            var hasHandle = TryGetHandleInfoWindows(handle, out var handleInfo);
+
+            var isInvalidHandle = !hasHandle || 
+                                  handleInfo.Identifier != identity.Ino || 
+                                  handleInfo.VolumeSerialNumber != identity.Dev;
+
+            if (isInvalidHandle) { return false; }
+
+            // The final path check still rejects linked parents, mapped drives and subst drives.
+            try
+            {
+                var finalPath = TryGetSafeFileHandleFinalPathWindows(handle);
+                var expectedPath = TryGetFullWindowsPath(fullPath);
+
+                return finalPath is not null && 
+                       expectedPath is not null && 
+                       string.Equals(finalPath, expectedPath, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return false; }
         }
 
         // Checks:
@@ -303,6 +527,231 @@ public static partial class Library
         return false;
     }
 
+
+    # region OpenAtManaged constants and helper functions
+
+        # region Error Constants
+            /// <summary> Insufficient privileges (super user privileges are required). <br/> ERRNO: 1 </summary>
+            /// <remarks> References: <br/>
+            /// <list type="bullet">
+            /// 
+            /// <item> 
+            /// <b>FreeBSD 12+</b>: https://github.com/freebsd/freebsd-src/blob/main/sys/sys/errno.h#L48 </item>
+            /// 
+            /// <item> 
+            /// <b>macOS 12+</b>: https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/errno.h#L90 
+            /// </item>
+            /// 
+            /// <item>
+            /// <b>Linux (glibc 2.28+)</b>: https://github.com/bminor/glibc/tree/master/sysdeps/mach/hurd/bits/errno.h#L226
+            /// </item>
+            /// 
+            /// <item>
+            /// <b>Linux (musl 1.25+)</b>: https://github.com/kraj/musl/blob/kraj/master/arch/generic/bits/errno.h#L1
+            /// </item>
+            /// 
+            /// </list>
+            /// </remarks>
+            internal const int EPERM = 0x01;
+
+            /// <summary> Permission denied. <br/> ERRNO: 13 </summary>
+            /// <remarks>
+            /// <list type="bullet">
+            /// References:
+            /// <item> 
+            /// <b>FreeBSD 12+</b>: https://github.com/freebsd/freebsd-src/blob/main/sys/sys/errno.h#L61
+            /// </item>
+            /// <item>
+            /// <b>macOS 12+</b>: https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/errno.h#L103
+            /// </item>
+            /// <item>
+            /// <b>Linux (glibc 2.28+)</b>: https://github.com/bminor/glibc/blob/tree/master/sysdeps/mach/hurd/bits/errno.h#L238
+            /// </item>
+            /// <item>
+            /// <b>Linux (musl 1.25+)</b>: https://elixir.bootlin.com/musl/v1.2.5/source/arch/generic/bits/errno.h#L13
+            /// </item>
+            /// </list>
+            /// </remarks>
+            internal const int EACCES = 0x0D;
+
+        #endregion
+
+        # region File Status Flags
+        
+            /// <summary> Read-only permissions. </summary>
+            /// <remarks> References: <br/>
+            /// <list type="bullet">
+            /// <item> <b>FreeBSD 12+</b>:  https://cgit.freebsd.org/src/tree/sys/sys/fcntl.h#n72</item>
+            /// <item> <b>macOS 12+</b>: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h#L98 </item>
+            /// <item> 
+            /// <b>Linux (glibc 2.28+)</b>: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/bits/fcntl-linux.h.html#_M/O_RDONLY 
+            /// </item>
+            /// <item> 
+            /// <b>Linux (glibc 2.28+)</b>: https://github.com/lsds/musl/blob/master/include/fcntl.h#L43 
+            /// </item>
+            /// </list>
+            /// </remarks>
+            internal const int O_RDONLY = 0x0;
+            
+            /// <summary> Write-only permissions. </summary>
+            /// <remarks> References: <br/>
+            /// <list type="bullet">
+            /// <item> <b>FreeBSD 12+</b>:  https://cgit.freebsd.org/src/tree/sys/sys/fcntl.h#n73</item>
+            /// <item> <b>macOS 12+</b>: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h#L99 </item>
+            /// <item> 
+            /// <b>Linux (glibc 2.28+)</b>: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/bits/fcntl-linux.h.html#_M/O_WRONLY 
+            /// </item>
+            /// <item> 
+            /// <b>Linux (glibc 2.28+)</b>: https://github.com/lsds/musl/blob/master/include/fcntl.h#L44 
+            /// </item>
+            /// </list>
+            /// </remarks>
+            internal const int O_WRONLY = 0x1;
+
+            /// <summary> Read and Write permissions. </summary>
+            /// <remarks> References: <br/>
+            /// <list type="bullet">
+            /// <item> <b>FreeBSD 12+</b>:  https://cgit.freebsd.org/src/tree/sys/sys/fcntl.h#n74</item>
+            /// <item> <b>macOS 12+</b>: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h#L100 </item>
+            /// <item> 
+            /// <b>Linux (glibc 2.28+)</b>: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/bits/fcntl-linux.h.html#_M/O_RDWR 
+            /// </item>
+            /// <item> 
+            /// <b>Linux (glibc 2.28+)</b>: https://github.com/lsds/musl/blob/master/include/fcntl.h#L45 
+            /// </item>
+            /// </list>
+            /// </remarks>
+            internal const int O_RDWR = 0x2;
+        
+        # endregion 
+
+        # region File Open Flags
+
+            /// <summary>
+            /// The caller is requesting a non-blocking open file operation; this is used to prevent named pipes from call blocking.
+            /// </summary>
+            /// <remarks>References: <br/>
+            /// <list type="bullet">
+            /// <item><b>FreeBSD 12+</b>: https://cgit.freebsd.org/src/tree/sys/sys/fcntl.h#n89</item>
+            /// <item><b>macOS 12+</b>: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h#L115</item>
+            /// <item><b>Linux (glibc)</b>: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/bits/fcntl-linux.h.html#_M/O_NONBLOCK</item>
+            /// <item><b>Linux (musl)</b>:
+            ///     <list type="bullet">
+            ///     <item>X64: https://github.com/ifduyue/musl/blob/master/arch/generic/bits/fcntl.h#L6</item>
+            ///     <item>ARM64: https://github.com/ifduyue/musl/blob/master/arch/aarch64/bits/fcntl.h#L6</item>
+            ///     </list>
+            /// </item>
+            /// </list>
+            /// </remarks>
+            internal static int O_NONBLOCK => OperatingSystem.IsLinux() ? 0x800 : 0x4;
+
+            /// <summary> Set close_on_exec. </summary>
+            /// <remarks>References: <br/>
+            /// <list type="bullet">
+            /// <item><b>FreeBSD 12+</b>: https://cgit.freebsd.org/src/tree/sys/sys/fcntl.h#n130</item>
+            /// <item><b>macOS 12+</b>: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h#L165</item>
+            /// <item><b>Linux (glibc)</b>: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/bits/fcntl-linux.h.html#_M/__O_CLOEXEC</item>
+            /// <item><b>Linux (musl)</b>:
+            ///     <list type="bullet">
+            ///     <item>X64: https://github.com/ifduyue/musl/blob/master/arch/generic/bits/fcntl.h#L12</item>
+            ///     <item>ARM64: https://github.com/ifduyue/musl/blob/master/arch/aarch64/bits/fcntl.h#L12</item>
+            ///     </list>
+            /// </item>
+            /// </list>
+            /// </remarks>
+            internal static int O_CLOEXEC => 
+                OperatingSystem.IsLinux() ? 0x80000 : 
+                OperatingSystem.IsMacOS() ? 0x1000000 : 
+                OperatingSystem.IsFreeBSD() ? 0x100000 :
+                throw new PlatformNotSupportedException("O_CLOEXEC is only defined on Linux, macOS, and FreeBSD.");
+
+            /// <summary> Do not follow links. </summary>
+            /// <remarks>References: <br/>
+            /// <list type="bullet">
+            /// <item><b>FreeBSD 12+</b>: https://cgit.freebsd.org/src/tree/sys/sys/fcntl.h#n99</item>
+            /// <item><b>macOS 12+</b>: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h#L125</item>
+            /// <item><b>Linux (glibc)</b>:
+            ///     <list type="bullet">
+            ///     <item>X64: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/bits/fcntl-linux.h.html#_M/__O_NOFOLLOW</item>
+            ///     <item>ARM64: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/aarch64/bits/fcntl.h.html#25</item>
+            ///     </list>
+            /// </item>
+            /// <item><b>Linux (musl)</b>:
+            ///     <list type="bullet">
+            ///     <item>X64: https://github.com/ifduyue/musl/blob/master/arch/generic/bits/fcntl.h#L11</item>
+            ///     <item>ARM64: https://github.com/ifduyue/musl/blob/master/arch/aarch64/bits/fcntl.h#L11</item>
+            ///     </list>
+            /// </item>
+            /// </list>
+            /// </remarks>
+            internal static int O_NOFOLLOW => 
+                !OperatingSystem.IsLinux() ? 0x100 : 
+                RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 0x8000 : 
+                0x20000;
+
+            /// <summary> prevent the OS from assigning the opened file as the process's controlling terminal when opening a TTY device file. </summary>
+            /// <remarks>References: <br/>
+            /// <list type="bullet">
+            /// <item><b>FreeBSD 12+</b>: https://cgit.freebsd.org/src/tree/sys/sys/fcntl.h#n109</item>
+            /// <item><b>macOS 12+</b>: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h#L145</item>
+            /// <item><b>Linux (glibc)</b>:
+            ///     <list type="bullet">
+            ///     <item>X64: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/bits/fcntl-linux.h.html#_M/O_NOCTTY</item>
+            ///     <item>ARM64: https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/fcntl.h#L33</item>
+            ///     </list>
+            /// </item>
+            /// <item><b>Linux (musl)</b>:
+            ///     <list type="bullet">
+            ///     <item>X64: https://github.com/ifduyue/musl/blob/master/arch/generic/bits/fcntl.h#L3</item>
+            ///     <item>ARM64: https://github.com/ifduyue/musl/blob/master/arch/aarch64/bits/fcntl.h#L3</item>
+            ///     </list>
+            /// </item>
+            /// </list>
+            /// </remarks>
+            internal static int O_NOCTTY => 
+                OperatingSystem.IsLinux() ? 0x100 : // octal 0400
+                OperatingSystem.IsFreeBSD() ? 0x8000 : // octal 100000
+                OperatingSystem.IsMacOS() ? 0x00020000 : // octal 400000
+                throw new PlatformNotSupportedException("O_NOCTTY is only defined on Linux, macOS, and FreeBSD.");
+                
+
+            /// <summary> no symlinks allowed in path. (macOS only) </summary>
+            /// <remarks> Reference: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h#L176 </remarks>
+            internal static int O_NOFOLLOW_ANY => 0x20000000;
+
+            /// <summary> matches the behavior of macOS' <see cref="O_NOFOLLOW_ANY"/> extension, but for Linux 5.6+ using openat2(2). </summary> 
+            /// <remarks> Reference: https://github.com/torvalds/linux/blob/master/include/uapi/linux/openat2.h#L37 </remarks>
+            internal static ulong RESOLVE_NO_SYMLINKS => 0x04;
+
+        #endregion
+
+        # region Helper Functions
+
+            /// <summary>
+            /// Maps the provided <paramref name="access"/> to the appropriate (g)libc/musl header value. 
+            /// </summary>
+            /// <param name="access">The requested <see cref="FileAccess"/> to use for determination.</param>
+            /// <returns>A <c>Int32</c> representing the associated (g)libc/musl header value. </returns>
+            /// <exception cref="ArgumentOutOfRangeException"></exception>
+            private static int GetUnixOpenFlags(FileAccess access)
+            {
+                var accessMode = access switch
+                {
+                    FileAccess.Read => O_RDONLY,
+                    FileAccess.Write => O_WRONLY,
+                    FileAccess.ReadWrite => O_RDWR,
+                    _ => throw new ArgumentOutOfRangeException(nameof(access))
+                };
+
+                return accessMode | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY;
+            }
+
+        #endregion
+
+    #endregion
+        
+    # region Managed Calls to Unix Native Functions
+
     /// <summary> A managed wrapper around <c>statx(2)</c> (Linux) and <c>fstat(2)</c> (Unix-like) using an open handle and the same layouts as <see cref="LStatManaged"/>. </summary>
     /// <remarks>
     /// <b>Windows:</b> POSIX mode bits are not supported on NT, so this will always throw a <c>PlatformNotSupportedException</c>. <br/>
@@ -326,7 +775,7 @@ public static partial class Library
 
         if (CurrentLayout is null) { 
             #if DEBUG
-                Console.WriteLine($"Failed to resolve {nameof(Library.CurrentLayout)} for {RuntimeInformation.OSDescription}");
+                Console.WriteLine($"Failed to resolve {nameof(CurrentLayout)} for {RuntimeInformation.OSDescription}");
             #endif
             return -1; 
         }
@@ -334,8 +783,8 @@ public static partial class Library
         var buffer = new byte[StatBufferSize];
 
         var nativeCall = OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD() ? "fstat(2)" : 
-                         OperatingSystem.IsLinux() ? "statx(2)" : 
-                         nameof(FStatManaged); 
+                        OperatingSystem.IsLinux() ? "statx(2)" : 
+                        nameof(FStatManaged); 
 
         // Set to true by handle.DangerousAddRef on success.
         var referenced = false;
@@ -394,6 +843,110 @@ public static partial class Library
 
 
     /// <summary>
+    /// A managed wrapper around <c>openat(2)</c> on Unix-like and Linux machines.
+    /// </summary>
+    /// <param name="fullPath">The path to use for the call to <c>openat(2)</c></param>
+    /// <param name="access">A <see cref="FileAccess"/> member for the desired permission(s). </param>
+    /// <param name="handle">A non negative integer (UInt32) representing the file handle (descriptor) that was opened with this call, if successful, otherwise an error number returned from the kernel.</param>
+    /// <returns>Zero for a successful call, or a non-zero exit code representing a system error constant. </returns>
+    [UnsupportedOSPlatform("windows")]
+    internal static int OpenAtManaged(string fullPath, FileAccess access, out SafeFileHandle handle)
+    {
+        handle = OpenAtNativeUnix(
+            fd: AT_FDCWD, 
+            path: fullPath,
+            oflag: GetUnixOpenFlags(access)
+        );
+
+        if (handle.IsInvalid) {
+            var errorNumber = Marshal.GetLastPInvokeError();
+            handle.Dispose();
+            return errorNumber;
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// A managed wrapper around <c>openat(2)</c> on Unix-like and Linux machines.
+    /// </summary>
+    /// <remarks>If <paramref name="oflag"/> is not provided, the following value is assigned: 
+    /// <list type="bullet">
+    /// <item><b>Linux/FreeBSD</b>: <see cref="O_NOFOLLOW"/></item> 
+    /// <item><b>macOS</b>: <see cref="O_NOFOLLOW_ANY"/></item>
+    /// </list>
+    /// </remarks>  
+    /// <param name="fullPath">The path to use for the call to <c>openat(2)</c></param>
+    /// <param name="oflag">
+    /// An <c>Int32</c> representing a native open flag as defined by the current host platform. </param>
+    /// <param name="handle">A non negative integer (UInt32) representing the file handle (descriptor) that was opened with this call, if successful, otherwise an error number returned from the kernel.</param>
+    /// <returns>Zero for a successful call, or a non-zero exit code representing a system error constant. </returns>
+    [UnsupportedOSPlatform("windows")]
+    internal static int OpenAtManaged(string fullPath, int? oflag, out SafeFileHandle handle)
+    {
+        oflag ??= 
+            OperatingSystem.IsMacOS() ? O_NOFOLLOW_ANY : 
+            (OperatingSystem.IsLinux() || OperatingSystem.IsFreeBSD()) ? O_NOFOLLOW :
+
+            throw new PlatformNotSupportedException(
+                $"openat(2) is only defined on Linux, macOS, and FreeBSD, the current host is {RuntimeInformation.OSDescription}."
+            );
+            
+        handle = OpenAtNativeUnix(
+            fd: AT_FDCWD, 
+            path: fullPath,
+            (int)oflag
+        );
+
+        if (handle.IsInvalid) {
+            var errorNumber = Marshal.GetLastPInvokeError();
+            handle.Dispose();
+            return errorNumber;
+        }
+
+        return 0;
+    }
+
+    /// <summary> A managed wrapper around <c>openat2(2)</c> on Linux machines, both Glibc and Musl. </summary>
+    /// <param name="fullPath">The path to use for the call to <c>openat2(2)</c></param>
+    /// <param name="how">A <see cref="OpenHow"/>  should open the target path</param>
+    /// <param name="handle"></param>
+    /// <returns></returns>
+    [SupportedOSPlatform("linux")]
+    internal static unsafe int OpenAt2Managed(string fullPath, ref OpenHow how, out SafeFileHandle? handle)
+    {
+        handle = default;
+
+        long fileDescriptor = SysCallNative(
+            number: __NR_openat2,
+            dirfd: AT_FDCWD,
+            pathname: fullPath,
+            ref how,
+            size: (nuint)sizeof(OpenHow)
+        );
+
+        if (fileDescriptor < 0)
+        {
+            int errorNumber = Marshal.GetLastPInvokeError();
+            return errorNumber;
+        }
+
+        handle = new SafeFileHandle((nint)fileDescriptor, ownsHandle: true);
+
+        if (handle.IsInvalid) {
+            var errorNumber = Marshal.GetLastPInvokeError();
+            handle.Dispose();
+            return errorNumber;
+        }
+
+        return 0;
+    }
+
+    # endregion
+
+    # region Managed Calls to Windows Native Functions
+
+    /// <summary>
     /// An unsafe call to the native <c>GetFinalPathNameByHandleW</c> functions from the Windows kernel.
     /// </summary>
     /// <remarks> The value returned will be anywhere from 0 to 32767. </remarks>
@@ -440,19 +993,48 @@ public static partial class Library
     }
 
     /// <summary>
-    /// An unsafe call to the native <c>GetLongPathNameW</c> functions from the Windows kernel.
+    /// A managed call to the native <c>GetLongPathNameW</c> function from the Windows kernel.
     /// </summary>
-    /// <remarks> The value returned will be anywhere from 0 to 32767. </remarks>
-    /// <param name="path">The path whose length is to be determined.</param>
-    /// <param name="buffer">A buffer to which <paramref name="path"/> will be written.</param>
-    /// <returns>A unsigned 32-bit integer representing the length of the provided path. </returns>
+    /// <remarks>
+    /// The returned length can exceed MAX_PATH when the caller sets <c>ignoreStandardMaxPathLimit</c> to <c>true</c> in <see cref="TryGetFullWindowsPath"/>. <br/>
+    /// Reference: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getlongpathnamew
+    /// </remarks>
+    /// <param name="path">The path whose resolved length is to be determined. <br/>
+    /// By default, the name is limited to MAX_PATH characters. <br/>
+    /// To extend this limit to 32,767 wide characters, prepend <c>"\\?\"</c> to the path. 
+    /// </param>
+    /// <param name="buffer">A buffer to which the resolved path will be written; resized if needed.</param>
+    /// <returns>The number of TCHARS written to <paramref name="buffer"/>, excluding the null terminator.</returns>
     [SupportedOSPlatform("windows")]
-    private static uint GetWindowsLongPathLength(string path, char[] buffer)
+    internal static uint GetWindowsLongPathLength(string path, ref char[] buffer)
     {
-        unsafe {
-            fixed (char* p = buffer) { 
-                return GetLongPathNameNativeWindows(path, p, (uint)buffer.Length); 
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(buffer);
+
+        unsafe
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                fixed (char* pBuffer = buffer)
+                {
+                    uint result = GetLongPathNameWNativeWindows(path, pBuffer, (uint)buffer.Length);
+                    if (result == 0)
+                    {
+                        throw new Win32Exception(Marshal.GetLastPInvokeError());
+                    }
+
+                    // result >= buffer.Length means buffer was too small and result includes the null terminator.
+                    if (result >= buffer.Length)
+                    {
+                        buffer = new char[result];
+                        continue;
+                    }
+
+                    return result;
+                }
             }
+
+            throw new InvalidOperationException("Failed to resolve the long path within the retry limit.");
         }
     }
     
@@ -468,60 +1050,71 @@ public static partial class Library
     /// Whether or not the 260 character limit for Windows paths should be ignored, this is NOT recommended.
     /// </param>
     /// <returns>The expanded/normalized path without namespace prefixes, or <c>null</c>, if not resolved.</returns>
+    /// <exception cref="InvalidOperationException"/>
+    /// <exception cref="InvalidOperationException"/>
     /// <exception cref="PlatformNotSupportedException"/>
     [SupportedOSPlatform("windows")]
-    private static string? TryGetFullWindowsPath(string path, bool ignoreStandardMaxPathLimit = false)
+    internal static string? TryGetFullWindowsPath(string path, bool ignoreStandardMaxPathLimit = false)
     {
-        if (!ignoreStandardMaxPathLimit && path.Length > 260) {
+        if (string.IsNullOrEmpty(path)) {
+            return null;
+        }
+
+        if (!ignoreStandardMaxPathLimit && path.Length > 260)
+        {
             throw new InvalidOperationException("Windows file paths may not be more than 260 characters.");
         }
 
-        char[] buffer;
-        uint length;
-        try
+        string sanitizedPath = path;
+        
+        var isUnescapedLongPath = 
+            ignoreStandardMaxPathLimit && 
+            path.Length > 260 && 
+            !path.StartsWith(@"\\?\", StringComparison.Ordinal);
+
+        // GetWindowsLongPathLength requires "\\?\" to be prepended to any path greater than 260 TCHARs in length.
+        if (isUnescapedLongPath)
         {
-            buffer = new char[260];
-            length = GetWindowsLongPathLength(path, buffer);
+            sanitizedPath = 
+                path.StartsWith(@"\\", StringComparison.Ordinal)
+                ? @"\\?\UNC\" + path[2..]
+                : @"\\?\" + path;
         }
 
+        char[] buffer = new char[ignoreStandardMaxPathLimit ? 32767 : 260];
+        uint length;
+
+        try {
+            length = GetWindowsLongPathLength(sanitizedPath, ref buffer);
+        }
         catch (Exception ex)
         {
             #if DEBUG
-                Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(TryGetFullWindowsPath)}(\"{path}\")");
-                Console.WriteLine($"[DEBUG]: Error: {ex}");
+            Console.WriteLine($"[DEBUG]: An exception occurred on a call to {nameof(TryGetFullWindowsPath)}(\"{path}\")");
+            Console.WriteLine($"[DEBUG]: Error: {ex}");
             #endif
             return null;
         }
 
-        // GetWindowsLongPathLength doesnt cap the resolved path, since Windows TECHNICALLY supports paths up to 32767 chars.
-        // If the resolved path's length is greater than the supported 260 chars, and ignoreStandardMaxPathLimit is false, execution ends.
-        if (length == 0 || length > buffer.Length && !ignoreStandardMaxPathLimit) {
+        if (length == 0 || (!ignoreStandardMaxPathLimit && length > 260))
+        {
             throw new ArgumentException(
                 string.Join(Environment.NewLine, [
                     "The length of the resolved path is invalid.",
-                    $"Expected a valid between 1 and {(ignoreStandardMaxPathLimit ? 32767 : 260)}, received: {length}."
+                    $"Expected a valid length between 1 and {(ignoreStandardMaxPathLimit ? 32767 : 260)}, received: {length}."
                 ]));
         }
 
-        // If this block is entered, ignoreStandardMaxPathLimit is known to be true, therefore the max path length enforced is 32767.
-        while (length > buffer.Length)
+        if (ignoreStandardMaxPathLimit && length > 32767)
         {
-            if (length > 32767) {
-                throw new ArgumentException($"The resolved path length ({length}) exceeds the maximum supported length of 32767.");
-            }
-
-            buffer = new char[length];
-            length = GetWindowsLongPathLength(path, buffer);
-
-            if (length == 0) {
-                throw new ArgumentException($"The length of the resolved path is invalid; expected at least 1, received: {length}.");
-            }
+            throw new ArgumentException($"The resolved path length ({length}) exceeds the maximum supported length of 32767.");
         }
-        
+
         return SanitizeFinalPathWindows(new string(buffer, 0, (int)length));
     }
 
-       
+    # endregion
+
     /// <summary> Removes any Windows device namespace prefix present in <paramref name="finalPath"/></summary>
     /// <param name="finalPath">A path as returned by GetFinalPathNameByHandle.</param>
     /// <returns>The sanitized final path.</returns>
@@ -532,6 +1125,8 @@ public static partial class Library
         if (finalPath.StartsWith(@"\\?\", StringComparison.Ordinal)) { return finalPath[4..]; }
         return finalPath;
     }
+
+    # region Native Unix Function Declarations
 
     /// <summary> 
     /// A native fstat(2) call for:
@@ -554,6 +1149,8 @@ public static partial class Library
     /// <item>FreeBSD 15.2-Stable: https://man.freebsd.org/cgi/man.cgi?query=fstat%26apropos=0%26sektion=2%26manpath=FreeBSD+15.2-STABLE%26format=html</item>
     /// </list>
     /// </remarks>
+    /// <param name="fd"> The file descriptor (handle) associated with the file to fstat. </param>
+    /// <param name="buffer"> The returned <see cref="Stat"/> struct buffer. </param>
     [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
     private static partial int FStatNativeOtherUnix(int fd, [In, Out] byte[] buffer);
 
@@ -561,57 +1158,90 @@ public static partial class Library
     /// <remarks>The inclusion of <b>"$INODE64"</b> in the <c>EntryPoint</c> ensures that <b>_DARWIN_FEATURE_64_BIT_INODE</b> is defined. <br/>
     /// Reference: https://man.freebsd.org/cgi/man.cgi?query=stat&amp;apropos=0&amp;sektion=2&amp;manpath=macOS+26.7&amp;format=html#:~:text=%2F%2A%20when%20%5FDARWIN%5FFEATURE%5F64%5FBIT%5FINODE%20is%20defined%20%2A%2F
     /// </remarks>
+    /// <param name="fd"> The file descriptor (handle) associated with the file to fstat. </param>
+    /// <param name="buffer"> The returned <see cref="Stat"/> struct buffer. </param>
     [LibraryImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
     private static partial int FStatNativeIntelMac(int fd, [In, Out] byte[] buffer);
 
-
-    
-    /// <summary> A native <c>GetFinalPathNameByHandleW</c> call on Windows X64 machines. </summary>
-    /// <param name="hFile">A handle to a file or directory.</param>
-    /// <param name="lpszFilePath">A pointer to a buffer that receives the path of hFile.</param>
-    /// <param name="cchFilePath">The size of lpszFilePath, in TCHARs. This value must include a NULL termination character.</param>
-    /// <param name="dwFlags">
-    /// Supported flags
+    /// <summary> 
+    /// A native openat(2) call for:
     /// <list type="bullet">
-    /// <item><c>dwFlags: 0</c> -> <b>FILE_NAME_NORMALIZED / VOLUME_NAME_DOS</b> - Return the normalized drive name with the drive letter. </item>
-    /// <item><c>dwFlags: 1</c> -> <b>VOLUME_NAME_GUID</b> - Return the path with a volume GUID path instead of the drive name. </item>
-    /// <item><c>dwFlags: 4</c> -> <b>VOLUME_NAME_NONE</b> - Return the NT device object path. </item>
-    /// <item><c>dwFlags: 8</c> -> <b>FILE_NAME_OPENED</b> - Return the opened file name (not normalized). </item>
+    /// <item><b>macOS</b> 12+ <b>[X64/ARM64]</b> (Intel/Silicon)</item>
+    /// <item><b>FreeBSD</b> 12+ <b>[X64/ARM64]</b></item>
+    /// <item><b>Linux</b> 2.6.16+ (glibc 2.4+) <b>[ARM64]</b></item> 
     /// </list>
-    /// </param>
-    /// <remarks> Reference: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew </remarks>
-    /// <returns>If the function succeeds, the return value is the length of the string received by lpszFilePath, in TCHARs. <br/> 
-    /// This value does not include the size of the terminating null character.
-    /// </returns>
-    [SupportedOSPlatform("windows")]
-    [LibraryImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true)]
-    private static unsafe partial uint GetFinalPathNameByHandleNativeWindows(
-        SafeFileHandle hFile, char* lpszFilePath, uint cchFilePath, uint dwFlags
-    );
-
-    
-    
-    /// <summary> A native <c>GetLongPathNameW</c> call on Windows X64 machines. </summary>
-    /// <param name="shortPath">
-    /// The path to be converted. <br/>
-    /// By default, the name is limited to MAX_PATH characters. 
-    /// To extend this limit to 32,767 wide characters, prepend "\\?\" to the path. 
-    /// </param>
-    /// <param name="buffer">The size of the buffer lpszLongPath points to, in TCHARs.</param>
-    /// <param name="lpszLongPath">
-    /// A pointer to the buffer to receive the long path. <br/>
-    /// You can use the same buffer you used for the lpszShortPath parameter.
-    /// </param>
-    /// <remarks>Reference: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getlongpathnamew </remarks>
-    /// <returns>
-    /// If the function succeeds, the return value is the length, in TCHARs, of the string copied to lpszLongPath, not including the terminating null character. <br/> <br/>
+    /// </summary>
     /// 
-    /// If the lpszLongPath buffer is too small to contain the path, the return value is the size, in TCHARs, of the buffer that is required to hold the path and the terminating null character. <br/> <br/>
-    ///
-    /// If the function fails for any other reason, such as if the file does not exist, the return value is zero. 
-    /// To get extended error information, call GetLastError.
-    /// </returns>
-    [SupportedOSPlatform("windows")]
-    [LibraryImport("kernel32.dll", EntryPoint = "GetLongPathNameW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    private static unsafe partial uint GetLongPathNameNativeWindows(string shortPath, char* buffer, uint lpszLongPath);
+    /// <param name="fd"> The file descriptor (handle) associated with path. </param>
+    /// <param name="path">The path to open with openat(2)</param>
+    /// 
+    /// <param name="oflag"> An <c>Int32</c> representing a native open flag as defined by the current host platform. </param>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item>macOS 12.7: https://man.freebsd.org/cgi/man.cgi?query=openat%26apropos=0%26sektion=2%26manpath=macOS+12.7%26format=html</item>
+    /// 
+    /// <item>macOS 26.7: https://man.freebsd.org/cgi/man.cgi?query=openat%26apropos=0%26sektion=2%26manpath=macOS+26.7%26format=html</item>
+    /// 
+    /// <item>FreeBSD 12.0: https://man.freebsd.org/cgi/man.cgi?query=openat%26apropos=0%26sektion=2%26manpath=FreeBSD+12.0-RELEASE%26format=html</item>
+    /// 
+    /// <item>FreeBSD 15.2-Stable: https://man.freebsd.org/cgi/man.cgi?query=openat%26apropos=0%26sektion=2%26manpath=FreeBSD+15.2-STABLE%26format=html</item>
+    /// </list>
+    /// </remarks>
+    [LibraryImport("libc", EntryPoint = "openat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial SafeFileHandle OpenAtNativeUnix(int fd, string path, int oflag);
+
+
+
+    /// <summary>
+    /// A native <c>openat2</c> for Linux 5.6+ (<b>glibc 2.10+</b>/<b>musl 1.2.2+</b>)
+    /// </summary>
+    internal static partial class OpenAt2Native
+    {
+        /// <summary> A native <c>syscall(2)</c> call to <c>openat2(2)</c> for Linux 5.6+ (<b>glibc 2.10+</b>/<b>musl 1.2.2+</b>) </summary>
+        /// <param name="number">The number associated with the openat2(2) syscall on glibc/musl; this will always be 437.</param>
+        /// <param name="dirfd">Always defined as <see cref="AT_FDCWD"/>.</param>
+        /// <param name="pathname">The path to use for determination.</param>
+        /// <param name="how">A <see cref="OpenHow"/> struct that specifies how path should be opened. </param>
+        /// <param name="size">The size of the <see cref="OpenHow"/> struct that is being passed to the syscall.</param>
+        /// <remarks> Reference: https://www.man7.org/linux/man-pages/man2/syscall.2.html </remarks>
+        [LibraryImport("libc", EntryPoint = "syscall", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        internal static partial long SysCallNative(long number, int dirfd, string pathname, ref OpenHow how, nuint size);
+
+        /// <summary> Glibc/Musl don't expose <c>openat2(2)</c>, so <c>syscall(2)</c> is required to invoke it. </summary> 
+        /// <remarks> This is shared across Glibc/Musl. <br/>
+        /// References: 
+        /// <list type="bullet">
+        /// <item> <b>Glibc</b>: https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h#L783 </item>
+        /// <item> <b>Musl</b>: https://github.com/ifduyue/musl/blob/master/arch/x86_64/bits/syscall.h.in#L351 </item>
+        /// </list>
+        /// </remarks>
+        internal const long __NR_openat2 = 437;
+
+
+        /// <summary> Specifies how a pathname should be opened. </summary>
+        /// <remarks> Reference: https://www.man7.org/linux/man-pages/man2/open_how.2type.html </remarks>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct OpenHow
+        {
+            /// <summary> The File open flags (O_*) to use. </summary>
+            /// <remarks> A <c>UInt64</c> at offsets <c>0 to 7</c> </remarks>
+            public ulong flags;
+
+            /// <summary> The mode for the new file; this will always be 0 as O_CREAT and O_TMPFILE are unused. </summary>
+            /// <remarks> A <c>UInt64</c> at offsets <c>8 to 15</c> </remarks>
+            public ulong mode;
+
+
+            /// <summary> The resolution manner flags (RESOLVE_*) to use. </summary>
+            /// <remarks> A <c>UInt64</c> at offsets <c>16 to 23</c> </remarks>
+            public ulong resolve;
+        }
+
+        
+    }
+
+
+    # endregion
+
+
 }

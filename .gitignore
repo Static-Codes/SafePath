@@ -1,5 +1,6 @@
 .vs
 .vscode
+.kilo
 
 SafePath/bin
 SafePath/obj

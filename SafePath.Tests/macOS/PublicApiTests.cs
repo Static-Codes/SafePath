@@ -18,14 +18,15 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+using SafePath.Tests.Shared;
 using System.Runtime.Versioning;
 using Xunit;
 using static SafePath.Library;
 
-namespace SafePath.Tests;
+namespace SafePath.Tests.macOS;
 
 /// <summary> These tests cover macOS 12+ both x64 and ARM64. </summary>
-public sealed class MacOsTests
+public sealed class PublicApiTests
 {
     /// <summary> /tmp is a link to /private/tmp on macOS, so it is reported as a symlink. </summary>
     [PlatformFact(TestPlatform.MacOS)]
@@ -49,6 +50,7 @@ public sealed class MacOsTests
 
     /// <summary> See comments on <see cref="LiveTests.DevNull_Is_A_CharacterDevice"/>. </summary>
     [PlatformFact(TestPlatform.MacOS)]
+    [UnsupportedOSPlatform("windows")]
     public void DevNullIsACharacterDevice_MacOS() => LiveTests.DevNull_Is_A_CharacterDevice();
 
     /// <summary> See comments on <see cref="LiveTests.NamedPipe_Is_ProperlyClassified"/>. </summary>

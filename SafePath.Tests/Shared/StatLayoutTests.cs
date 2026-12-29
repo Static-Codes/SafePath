@@ -19,11 +19,10 @@
 // SOFTWARE.
 
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using Xunit;
 using static SafePath.Library;
 
-namespace SafePath.Tests;
+namespace SafePath.Tests.Shared;
 
 /// <summary>
 /// A managed replacement for the original sanity-check.c bundled with SafePath v0.1.0.0-prerelease. <br/>
@@ -92,7 +91,7 @@ public sealed class StatLayoutTests
     /// <c>st_dev</c> as a <c>UInt32</c> before it, at offset <c>0</c>. <br/>
     /// <c>st_ino</c>as a <c>UInt64</c> at offset <c>8</c>. 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void MacOSLayout_DecodesDeviceAndInode()
     {
         var modeTest = (ushort)(Reg | OWNER_READ_WRITE_ALL_OTHERS_READ_ONLY);
@@ -104,10 +103,10 @@ public sealed class StatLayoutTests
         Assert.Equal(UnixFileType.RegularFile, ToUnixFileType(st.st_mode));
     }
 
-    /// <summary> In SafePath v0.1.1.0, <see cref="macOSLayout"/> incorrectly used the FreeBSD inode offset. <br/>
+    /// <summary> In SafePath v1.0.0.0, <see cref="macOSLayout"/> incorrectly used the FreeBSD inode offset. <br/>
     /// This would result in <c>st_mode</c> being incorrectly mapped to <c>st_rdev</c> on macOS. <br/>
     /// This test ensures no regression in offset behavior is pushed. </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void MacOS_StatLayout_DoesNotRead_FreeBSD_ModeOffset()
     {
         var modeTest = (ushort)(Dir | OWNER_FULL_CONTROL_GROUP_OTHER_READ_WRITE);
@@ -129,7 +128,7 @@ public sealed class StatLayoutTests
     /// </list>
     /// This test ensures <c>st_nlink</c> doesn't leak into <c>st_mode</c>. 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void MacOS_st_nlink_DoesNotLeakInto_st_mode()
     {
         var modeTest = (ushort)S_IFLNK;
@@ -156,7 +155,7 @@ public sealed class StatLayoutTests
     /// <item><c>st_uid</c> is a <c>UInt32</c> at offsets <c>28</c> through <c>31</c>.</item>
     /// </list>
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void FreeBsd_DecodesModeDeviceAndInode()
     {
         var modeTest = (ushort)(Dir | OWNER_FULL_CONTROL_GROUP_OTHER_READ_WRITE);
@@ -186,7 +185,7 @@ public sealed class StatLayoutTests
     /// <item><c>st_padding0</c> at offsets <c>26</c> and <c>27</c> does not leak into <c>st_mode</c>.</item>
     /// </list> 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void FreeBsd_ModeIs2Bytes()
     {
         var modeTest = (ushort)S_IFSOCK;
@@ -216,7 +215,7 @@ public sealed class StatLayoutTests
     /// <item><c>st_padding0</c> at offsets <c>26</c> and <c>27</c> does not leak into <c>st_mode</c>.</item>
     /// </list> 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void FreeBsd_DeviceIs8Bytes()
     {
         // Pads the 4 byte dummy device value with 4 trailing empty bytes.
@@ -256,7 +255,7 @@ public sealed class StatLayoutTests
     /// <remarks> 
     /// This test ensures that <c>statx(2)</c> on Linux returns <c>stx_mode</c> as a <c>UInt16</c> at offsets <c>28</c> and <c>29</c> on X64 and ARM64. 
     /// </remarks>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Statx_DecodesModeAndInode()
     {
         var modeTest = (ushort)(S_IFIFO | OWNER_READ_OTHERS_NONE);
@@ -296,7 +295,7 @@ public sealed class StatLayoutTests
     /// <summary> 
     /// Ensures the various static <see cref="StatLayout"/> ModeOffset(s) defined in <see cref="Library"/> do not experience regressions. 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void LayoutTableMatchesTheDocumentedOffsets()
     {
         Assert.Equal(4, macOSLayout.ModeOffset);

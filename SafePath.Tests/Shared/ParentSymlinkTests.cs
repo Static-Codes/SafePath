@@ -22,7 +22,7 @@ using System.Runtime.Versioning;
 using Xunit;
 using static SafePath.Library;
 
-namespace SafePath.Tests;
+namespace SafePath.Tests.Shared;
 
 /// <summary>
 /// These tests ensure that <see cref="ValidateParentsOfIdentity"> properly classifies a path whose parent directory is a symlink as <see cref="ValidationFlags.IsSymlink"/>.
@@ -61,7 +61,7 @@ public sealed class ParentSymlinkTests
     /// <summary> 
     /// Ensures a file with a symlinked parent directory is identified as <see cref="ValidationFlags.IsFile"/> and <see cref="ValidationFlags.IsSymlink"/> 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Validate_File_With_Symlinked_Parent_Is_File_And_Is_Symlink()
     {
         using var scratch = new ScratchSpace();
@@ -84,7 +84,7 @@ public sealed class ParentSymlinkTests
     }
 
     /// <summary> Ensures <see cref="Validate"/> supports a symlinked grandparent (parent of a parent) up to a depth of 20. </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Validate_File_With_Symlinked_Grandparent_Is_Symlink()
     {
         using var scratch = new ScratchSpace();
@@ -104,7 +104,7 @@ public sealed class ParentSymlinkTests
     }
 
     /// <summary> Ensures <see cref="ValidatePathHandle"/> refuses to provide a handle for a file with a symlinked parent. </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void ValidatePathHandle_Returns_No_Handle_For_A_File_With_Symlinked_Parent()
     {
         using var scratch = new ScratchSpace();
@@ -123,7 +123,7 @@ public sealed class ParentSymlinkTests
     /// Ensures <see cref="Validate"/> classifies a path that doesn't exist yet by its existing parents. <br/>
     /// This allows callers to validate paths before they are created. 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Validate_NonExistent_Child_Of_Symlinked_Parent_Is_Symlink()
     {
         using var scratch = new ScratchSpace();
@@ -138,7 +138,7 @@ public sealed class ParentSymlinkTests
     }
 
     /// <summary> Inverse test for <see cref="Validate_NonExistent_Child_Of_Symlinked_Parent_Is_Symlink"/>. </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Validate_NonExistent_Child_Of_Non_Symlinked_Parent_Is_Not_Symlink()
     {
         using var scratch = new ScratchSpace();

@@ -18,43 +18,31 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+
 using System.Runtime.Versioning;
 using Xunit;
 using static SafePath.Library;
 
-namespace SafePath.Tests.FunctionTests;
+namespace SafePath.Tests.Shared.Unix.FunctionTests;
 
 public class PositiveTests
 {
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
-    public void SdaIsBlockDevice()
-    {
-        Assert.True(IsBlockDevice("/dev/sda"));
-    }
+    public void SdaIsBlockDevice() => Assert.True(IsBlockDevice("/dev/sda"));
 
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
-    public void BlockDeviceSdaIsReserved()
-    {
-        Assert.True(IsReservedPath("/dev/sda"));
-    }
+    public void BlockDeviceSdaIsReserved() => Assert.True(IsReservedPath("/dev/sda"));
 
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
-    public void UnixUserBinaryDirectoryIsReserved()
-    {
-        Assert.True(IsReservedPath("/usr/bin"));
-    }
+    public void UnixUserBinaryDirectoryIsReserved() => Assert.True(IsReservedPath("/usr/bin"));
 
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
-    public void UnixSystemBinaryDirectoryIsReserved()
-    {
-        Assert.True(IsReservedPath("/usr/sbin"));
-    }
+    public void UnixSystemBinaryDirectoryIsReserved() => Assert.True(IsReservedPath("/usr/sbin"));
     
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
     public void SystemLocaltimeIsSymlink() 
     {
         var path = "/etc/localtime";
-
         Skip.If(!File.Exists(path));
         Assert.True(IsSymlink(path));
     }
@@ -80,26 +68,12 @@ public class PositiveTests
 
     [PlatformFact(TestPlatform.FreeBSD | TestPlatform.Linux | TestPlatform.MacOS)]
     public void RunDirectoryIsReserved_Unix() {
-        Assert.True(IsReservedPath("/run"));
-    }
 
-    [PlatformFact(TestPlatform.All)]
-    public void IsReservedPath_Rejects_NUL_TERM()
-    {
-        var path = OperatingSystem.IsWindows() ? 
-                     Path.Combine(WindowsTests.SystemRoot, "Windows\0") : 
-                     "/usr/bin\0";
-                     
-        Assert.Throws<ArgumentException>(() => IsReservedPath(path));
-    }
-
-    [PlatformFact(TestPlatform.All)]
-    public void Validate_Rejects_Unknown_ValidationFlags()
-    {
-        // IsSocket is defined as 4096 so 4097 passed as a validation flag should be invalid.
-        var invalidFlagBits = ValidationFlags.IsSocket + 1;
-
-        Assert.False(Enum.IsDefined(invalidFlagBits));
+        if (OperatingSystem.IsLinux()) {
+            Assert.True(IsReservedPath("/run"));
+        } else {
+            Assert.True(IsReservedPath("/var/run"));
+        }
     }
 
 

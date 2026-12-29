@@ -24,7 +24,7 @@ using Microsoft.Win32.SafeHandles;
 using Xunit;
 using static SafePath.Library;
 
-namespace SafePath.Tests;
+namespace SafePath.Tests.Shared;
 
 /// <summary> 
 /// These tests handle input validation/rejection (<see cref="ValidatePathHandle"/>), and flag evaluation/classification (<see cref="Validate"/>). <br/>
@@ -35,7 +35,7 @@ public partial class ValidatePathHandleTests
     /// <summary> 
     /// Ensures that a normal (regular) file, is classified as <see cref="IsFile"/> and a handle is returned for a validated regular file.
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void RegularFile_Is_ProperlyClassified_And_Returns_Usable_Handle()
     {
         using var scratch = new ScratchSpace();
@@ -53,7 +53,7 @@ public partial class ValidatePathHandleTests
     /// <summary> 
     /// Ensures <see cref="ValidatePathHandle"/> doesn't return a handle for a file that doesn't exist on disk, and an acceptable error message is provided.
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void NonExistentPath_Returns_No_Handle()
     {
         using var scratch = new ScratchSpace();
@@ -64,11 +64,11 @@ public partial class ValidatePathHandleTests
         using var result = ValidatePathHandle(path, flags);
 
         Assert.Null(result.Handle);
-        Assert.Contains("does not exist", result.Validation.FailureReason);
+        Assert.Equal("the path does not exist", result.Validation.FailureReason);
     }
 
     /// <summary> Ensures <see cref="ValidatePathHandle"/> doesn't return a handle for a directory. </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Directory_Returns_No_Handle()
     {
         using var scratch = new ScratchSpace();
@@ -85,7 +85,7 @@ public partial class ValidatePathHandleTests
     /// Ensures a <see cref="ValidatePathHandle"/> call is rejected when the identified <see cref="ValidationFlags"/> conflict with requested ones. 
     /// </summary>
     /// <remarks> This also ensures the resulting handle is declared as invalid. </remarks>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Contradicting_Flags_Are_Rejected_And_Return_No_Handle()
     {
         using var scratch = new ScratchSpace();
@@ -102,13 +102,11 @@ public partial class ValidatePathHandleTests
 
         var contradictingFlags = ValidationFlags.IsFile | ValidationFlags.IsNotFile;
 
-        var valid = Validate(file, contradictingFlags).IsValid;
-
-        Assert.False(valid);
+        Assert.Throws<InvalidCastException>(() => Validate(file, contradictingFlags));
     }
 
     /// <summary> Ensuring a path that contains a NUL term is rejected, this prevents path trunacation during UTF-8/UTF-16 marshalling. </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Path_Containing_NullTerminator_Is_Rejected()
     {
         Assert.Throws<ArgumentException>(() => Validate("/tmp/safe\0/../../etc/passwd", ValidationFlags.None));
@@ -119,7 +117,7 @@ public partial class ValidatePathHandleTests
     /// <summary> 
     /// Ensures both <see cref="Validate"/> and <see cref="ValidatePathHandle"/> exit without exceptions when <see cref="ValidationFlags.None"/> is passed.
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Validation_With_No_Flags_Does_Not_Fail()
     {
         using var scratch = new ScratchSpace();
@@ -139,7 +137,7 @@ public partial class ValidatePathHandleTests
     /// <summary> 
     /// Ensures that calls to <see cref="Validate"/> return <see cref="ValidationFlags.IsFile"/> and <see cref="ValidationFlags.IsDirectory"/> for a file and directory respectively. 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void File_And_Directory_Flags_Do_Not_Collide()
     {
         using var scratch = new ScratchSpace();
@@ -160,7 +158,7 @@ public partial class ValidatePathHandleTests
     /// Ensures a returned <see cref="PathValidationResult.FullPath"/> properly reflect the absolute form of the provided path. 
     /// </summary>
     /// <remarks> This also ensures that double-dot segment support does not experience a regression.
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void PathValidationResult_Properly_Reflects_FullPath()
     {
         using var scratch = new ScratchSpace();
@@ -181,7 +179,7 @@ public partial class ValidatePathHandleTests
 
     /// <summary> Creates a <see cref="PathIdentity"/> using the provided <paramref name="st"/> and <paramref name="fullPath"/> </summary>
     /// <remarks> 
-    /// <see cref="SafeHandleMatchesFullPath"/> uses this for determination, see comments there for more information. 
+    /// <see cref="SafeFileHandleMatchesFullPath"/> uses this for determination, see comments there for more information. 
     /// </remarks>
     /// <param name="st">The decoded <see cref="Stat"/> struct returned from a call to any of the following: <br/>
     /// <list type="bullet">
@@ -212,7 +210,7 @@ public partial class ValidatePathHandleTests
     /// <summary> 
     /// Ensures <see cref="Validate"/> and <see cref="ValidatePathHandle"/> return identical <see cref="PathValidationResult"/>(s) using the same path. 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Validate_And_ValidatePathHandle_Are_Identical_Using_Same_Path()
     {
         using var scratch = new ScratchSpace();
@@ -231,7 +229,7 @@ public partial class ValidatePathHandleTests
     /// <summary> 
     /// Ensures both <see cref="Validate"/> and <see cref="ValidatePathHandle"/> reject requested flags that does not apply to a given path.
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void Validate_And_ValidatePathHandle_Both_Reject_NonApplicable_Flags()
     {
         using var scratch = new ScratchSpace();
@@ -254,22 +252,39 @@ public partial class ValidatePathHandleTests
     }
 
     /// <summary> 
-    /// Ensures both <see cref="Validate"/> and <see cref="ValidatePathHandle"/> reject subscript characters at the request of the caller.
+    /// Ensures both <see cref="Validate"/> and <see cref="ValidatePathHandle"/> reject subscript characters at the request of the caller on Windows hosts.
     /// </summary>
-    [Fact]
-    public void Subscript_Characters_Are_Rejected_Upon_Callers_Request()
+    [PlatformFact(TestPlatform.Windows)]
+    public void Subscript_Characters_Are_Rejected_Upon_Callers_Request_Windows()
     {
         var failingPath = "a\u00B2b";
         var flags = ValidationFlags.None;
 
-        Assert.Throws<ArgumentException>(() => Validate(failingPath, flags, rejectSubscriptChars: true));
-        Assert.Throws<ArgumentException>(() => ValidatePathHandle(failingPath, flags, rejectSubscriptChars: true));
+        Assert.Throws<ArgumentException>(() => Validate(failingPath, flags, rejectSubAndSuperscriptChars: true));
+        Assert.Throws<ArgumentException>(() => ValidatePathHandle(failingPath, flags, rejectSubAndSuperscriptChars: true));
+    }
+
+    /// <summary> 
+    /// Ensures both <see cref="Validate"/> and <see cref="ValidatePathHandle"/> ignore the <c>rejectSubAndSuperscriptChars</c> flag on Unix-like and Linux hosts.
+    /// </summary>
+    [PlatformFact(TestPlatform.FreeBSD | TestPlatform.MacOS | TestPlatform.Linux)]
+    public void Subscript_Characters_Are_Not_Rejected_Upon_Callers_Request_Unix()
+    {
+        using var scratch = new ScratchSpace();
+        var path = scratch.CreateFile("a⁰.txt");
+
+        ArgumentNullException.ThrowIfNull(path);
+
+        var flags = ValidationFlags.None;
+
+        Assert.True(Validate(path, flags, rejectSubAndSuperscriptChars: true).IsValid);
+        Assert.True(ValidatePathHandle(path, flags, rejectSubAndSuperscriptChars: true).Validation.IsValid);
     }
 
     /// <summary> 
     /// Ensures <see cref="ValidatedHandleResult.Handle"/> honors the requested <see cref="FileAccess"/>, and no truncation is observed. 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void ValidatePathHandle_Honors_Requested_WriteAccess()
     {
         using var scratch = new ScratchSpace();
@@ -299,7 +314,7 @@ public partial class ValidatePathHandleTests
     /// <summary> 
     /// Ensuring repeated calls to <see cref="ValidatedHandleResult.Dispose"/> are harmless, and the handle was properly closed. 
     /// </summary>
-    [Fact]
+    [PlatformFact(TestPlatform.All)]
     public void ValidatePathHandle_Dispose_DoesNot_Throw_If_Called_Repeatedly()
     {
         using var scratch = new ScratchSpace();
@@ -314,7 +329,7 @@ public partial class ValidatePathHandleTests
         // If the same action is done 100 times, and it yields the expected result on all 100, its safe to assume that wont change.
         for (int i = 0; i < 100; i++) { 
             result.Dispose(); 
-            Assert.True(result.Handle!.IsClosed);    
+            Assert.True(result.Handle?.IsClosed);    
         }
     }
 
@@ -342,10 +357,10 @@ public partial class ValidatePathHandleTests
     }
 
     /// <summary>
-    /// Ensures <see cref="SafeHandleMatchesFullPath"/> doesn't experience a regression in its defense against malicious, reserved, or invalid paths. 
+    /// Ensures <see cref="SafeFileHandleMatchesFullPath"/> doesn't experience a regression in its defense against malicious, reserved, or invalid paths. 
     /// </summary>
-    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
-    public void SafeHandleMatchesFullPath_Rejects_Mismatching_Device_Id()
+    [PlatformFact(TestPlatform.All)]
+    public void SafeFileHandleMatchesFullPath_Rejects_Mismatching_Device_Id()
     {
         using var scratch = new ScratchSpace();
 
@@ -371,15 +386,49 @@ public partial class ValidatePathHandleTests
         }
 
         Assert.False(
-            SafeHandleMatchesFullPath(handle, identity.FullPath, identity)
+            SafeFileHandleMatchesFullPath(handle, identity.FullPath, identity)
+        );
+    }
+
+    /// <summary>
+    /// Ensures <see cref="SafeFileHandleMatchesFullPath"/> doesn't experience a regression in its defense against malicious, reserved, or invalid paths. 
+    /// </summary>
+    [PlatformFact(TestPlatform.All)]
+    public void SafeFileHandleMatchesFullPath_Rejects_Mismatching_Inode_Values()
+    {
+        using var scratch = new ScratchSpace();
+
+        var fullPath = scratch.CreateFile("file.txt");
+
+        ArgumentException.ThrowIfNullOrEmpty(fullPath);
+        var identified  = Identify(rawPath: null, fullPath, out var identity);
+
+        ArgumentException.ThrowIfNullOrEmpty(identity.FullPath, nameof(identity.FullPath));
+        
+        // This Inode value being incremented by 1 should cause a mismatch.
+        identity = identity with { Ino = identity.Ino + 1 };
+        
+        SafeFileHandle? handle = default;
+        
+        try {
+            handle = File.OpenHandle(identity.FullPath);
+        }
+
+        catch (Exception ex) {
+            var exc = ex;
+            throw exc;
+        }
+
+        Assert.False(
+            SafeFileHandleMatchesFullPath(handle, identity.FullPath, identity)
         );
     }
 
     /// <summary> 
-    /// Ensures two <see cref="SafeFileHandle"/> on the same file return <c>true</c> when passed to <see cref="SafeHandleMatchesFullPath"/>. 
+    /// Ensures two <see cref="SafeFileHandle"/> on the same file return <c>true</c> when passed to <see cref="SafeFileHandleMatchesFullPath"/>. 
     /// </summary>
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
-    public void SafeHandleMatchesFullPath_Is_True_Using_Two_Handles_On_SamePath()
+    public void SafeFileHandleMatchesFullPath_Is_True_Using_Two_Handles_On_SamePath()
     {
         using var scratch = new ScratchSpace();
         var file = scratch.CreateFile("file.txt");
@@ -395,17 +444,17 @@ public partial class ValidatePathHandleTests
         Assert.NotEqual((ulong)0, st.st_ino);
 
         var firstHandleIdentity = IdentityOf(st, file);
-        var handleIsValid = SafeHandleMatchesFullPath(secondHandle, file, firstHandleIdentity);
+        var handleIsValid = SafeFileHandleMatchesFullPath(secondHandle, file, firstHandleIdentity);
 
         // Ensuring the PathIdentity of the first handle matches the second handle.
         Assert.True(handleIsValid);
     }
 
     /// <summary> 
-    /// Ensures a <see cref="SafeHandle"/> for <c>path1</c> doesn't match the handle for <c>path2</c> when passed to <see cref="SafeHandleMatchesFullPath"/>. 
+    /// Ensures a <see cref="SafeHandle"/> for <c>path1</c> doesn't match the handle for <c>path2</c> when passed to <see cref="SafeFileHandleMatchesFullPath"/>. 
     /// </summary>
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
-    public void SafeHandleMatchesFullPath_Is_False_When_Path_Was_Swapped()
+    public void SafeFileHandleMatchesFullPath_Is_False_When_Path_Was_Swapped()
     {
         using var scratch = new ScratchSpace();
         var path1 = scratch.CreateFile("path1.txt");
@@ -421,7 +470,7 @@ public partial class ValidatePathHandleTests
 
         var pathOneIdentity = IdentityOf(st, path1);
 
-        var secondHandleMatchesFirstHandle = SafeHandleMatchesFullPath(pathTwoHandle, path2, pathOneIdentity);
+        var secondHandleMatchesFirstHandle = SafeFileHandleMatchesFullPath(pathTwoHandle, path2, pathOneIdentity);
 
         Assert.False(secondHandleMatchesFirstHandle);
     }
@@ -445,7 +494,7 @@ public partial class ValidatePathHandleTests
     /// <c>ID1</c> should NOT match <c>ID2</c>, as they are two different files, whose Inodes do not match.
     /// </summary>
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
-    public void SafeHandleMatchesFullPath_Is_False_When_Path_Was_Reused()
+    public void SafeFileHandleMatchesFullPath_Is_False_When_Path_Was_Reused()
     {
         using var scratch = new ScratchSpace();
         var file = scratch.CreateFile("file.txt");
@@ -459,15 +508,15 @@ public partial class ValidatePathHandleTests
         scratch.CreateFile("file.txt", "replacement");
 
         using var replacement = File.OpenHandle(file);
-        Assert.False(SafeHandleMatchesFullPath(replacement, file, IdentityOf(st, file)));
+        Assert.False(SafeFileHandleMatchesFullPath(replacement, file, IdentityOf(st, file)));
     }
 
 
     /// <summary> 
-    /// Ensures a closed <see cref="SafeHandle"/> is rejected by <see cref="FStatManaged"/> and <see cref="SafeHandleMatchesFullPath"/> returns <c>false</c> without any thrown exceptions. 
+    /// Ensures a closed <see cref="SafeHandle"/> is rejected by <see cref="FStatManaged"/> and <see cref="SafeFileHandleMatchesFullPath"/> returns <c>false</c> without any thrown exceptions. 
     /// </summary>
     [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
-    public void SafeHandleMatchesFullPath_Is_False_Without_Error_On_Closed_SafeHandle()
+    public void SafeFileHandleMatchesFullPath_Is_False_Without_Error_On_Closed_SafeHandle()
     {
         using var scratch = new ScratchSpace();
         var file = scratch.CreateFile("file.txt");
@@ -486,17 +535,18 @@ public partial class ValidatePathHandleTests
         var handleIdentity = IdentityOf(st, file);
 
         // Ensuring a closed handle is not classified as a match.
-        var handleIdentityMatches = SafeHandleMatchesFullPath(handle, file, handleIdentity);
+        var handleIdentityMatches = SafeFileHandleMatchesFullPath(handle, file, handleIdentity);
 
         Assert.False(handleIdentityMatches);
     }
 
     /// <summary> 
-    /// Ensures a <see cref="SafeHandleMatchesFullPath"/> only returns <c>true</c> on Windows when the original handle path matches its final path. <br/>
+    /// Ensures a <see cref="SafeFileHandleMatchesFullPath"/> only returns <c>true</c> on Windows when the original handle path matches its final path. <br/>
     /// 
     /// This is tested using <see cref="TryGetSafeFileHandleFinalPathWindows"/>, and doesn't apply to Unix machines. </summary>
     [PlatformFact(TestPlatform.Windows)]
-    public void SafeHandleMatchesFullPath_Properly_Classifies_Handle_On_Windows()
+    [SupportedOSPlatform("windows")]
+    public void SafeFileHandleMatchesFullPath_Properly_Classifies_Handle_On_Windows()
     {
         using var scratch = new ScratchSpace();
         var file = scratch.CreateFile("file.txt");
@@ -506,8 +556,17 @@ public partial class ValidatePathHandleTests
         ArgumentException.ThrowIfNullOrEmpty(other);
         using var handle = File.OpenHandle(file);
 
-        Assert.True(SafeHandleMatchesFullPath(handle, file, default));
-        Assert.False(SafeHandleMatchesFullPath(handle, other, default));
+        Identify(file, file, out var identity);
+
+        // Guards against the identity being built from the wrong handle fields.
+        Assert.True(TryGetHandleInfoWindows(handle, out var info));
+        Assert.Equal(info.Identifier, identity.Ino);
+
+        Assert.True(SafeFileHandleMatchesFullPath(handle, file, identity));
+        Assert.False(SafeFileHandleMatchesFullPath(handle, other, identity));
+
+        // An identity without a file ID must fail closed.
+        Assert.False(SafeFileHandleMatchesFullPath(handle, file, default));
     }
 
     /// <summary> Ensures <see cref="ValidatePathHandle"/> immediately rejects symlinks via the <c>beforeOpen</c> callback.</summary>
@@ -674,7 +733,7 @@ public partial class ValidatePathHandleTests
     /// <param name="newpath">Path to create the link at.</param>
     /// <returns>An exit code, zero for a successful call, and non-zero if an error occurred.</returns>
     [LibraryImport("libc", EntryPoint = "link", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial int LinkNative(string oldpath, string newpath);
+    internal static partial int LinkNative(string oldpath, string newpath);
 
 
     /// <summary>

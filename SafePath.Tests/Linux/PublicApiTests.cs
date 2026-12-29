@@ -18,18 +18,18 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-using System.Runtime.InteropServices;
+using SafePath.Tests.Shared;
 using System.Runtime.Versioning;
 using Xunit;
 using static SafePath.Library;
 
-namespace SafePath.Tests;
+namespace SafePath.Tests.Linux;
 
 /// <summary> 
 /// These tests cover as much of mainstream Linux as possible while not making me lose my absolute sanity. <br/>
 /// This includes glibc and musl coverage on both x64 and ARM64, along with checking that <see cref="CurrentLayout"/> matches <see cref="LinuxLayout"/>.
 /// </summary>
-public sealed class LinuxTests
+public sealed class PublicApiTests
 {
     /// <summary> <see cref="CurrentLayout"> must resolve to <see cref="LinuxLayout"/>, which uses statx(2) not lstat(2). </summary>
     [PlatformFact(TestPlatform.Linux)]
@@ -68,6 +68,7 @@ public sealed class LinuxTests
 
     /// <summary> See comments on <see cref="LiveTests.DevNull_Is_A_CharacterDevice"/>. </summary>
     [PlatformFact(TestPlatform.Linux)]
+    [UnsupportedOSPlatform("windows")]
     public void DevNull_Is_A_CharacterDevice() => LiveTests.DevNull_Is_A_CharacterDevice();
 
     /// <summary> See comments on <see cref="LiveTests.NamedPipe_Is_ProperlyClassified"/>. </summary>

@@ -18,14 +18,13 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
 using Xunit;
 using static SafePath.Library;
 
-namespace SafePath.Tests;
+namespace SafePath.Tests.Shared;
 
 /// <summary> Assertions that run against the real file system. Each platform suite calls these from its own gated facts. </summary>
 public static class LiveTests
@@ -88,6 +87,7 @@ public static class LiveTests
 
     /// <summary> Despite <c>/dev/null</c> being used as a pipe for stdout, it is a character device. <br/>
     /// This test ensures that both <c>IsBlockDevice</c> and <c>IsReservedPath</c> return true for this edge case. </summary>
+    [UnsupportedOSPlatform("windows")]
     public static void DevNull_Is_A_CharacterDevice()
     {
         Assert.Equal(UnixFileType.CharacterDevice, GetUnixFileType("/dev/null"));
@@ -126,7 +126,7 @@ public static class LiveTests
         var missing = Path.Combine(scratch.RootDirectory, "nope.txt");
 
         Assert.Equal(UnixFileType.None, GetUnixFileType(missing));
-        Assert.True(Validate(missing, ValidationFlags.IsNotFile | ValidationFlags.IsNotSymlink).IsValid);
+        Assert.True(Validate(missing, ValidationFlags.IsNotFile | ValidationFlags.IsNotDirectory).IsValid);
         Assert.False(Validate(missing, ValidationFlags.IsFile).IsValid);
     }
 

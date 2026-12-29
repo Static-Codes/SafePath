@@ -27,7 +27,7 @@ using Xunit;
 using Xunit.Abstractions;
 using Xunit.Sdk;
 
-namespace SafePath.Tests;
+namespace SafePath.Tests.Shared;
 
 /// TODO: Fold out each platform into their supported architectures; i.e, Windows_X64, MacOS_ARM64, etc.
 /// <summary> Represents supported hosts that a <see cref="PlatformFactAttribute"/> may target. </summary>
@@ -261,7 +261,7 @@ internal sealed class ScratchSpace : IDisposable
 {
     /// <summary> The absolute path of the scratch directory, that is guaranteed to be user-writable, regardless of host platform. </summary>
     /// <remarks> 
-    /// As of SafePath v0.1.1.0, the following tests ensure that no behavioral regressions are pushed to origin:
+    /// As of SafePath v1.0.0.0, the following tests ensure that no behavioral regressions are pushed to origin:
     /// <list type="bullet">
     /// <item><see cref="LiveTests.ScratchSpace_Is_UserWritable"/></item>
     /// <item><see cref="LiveTests.ScratchSpace_Files_Are_ProperlyClassified"/></item>

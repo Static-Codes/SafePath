@@ -17,12 +17,13 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
+
 using System.Reflection;
 using System.Text;
 using Xunit;
 using static SafePath.Library;
 
-namespace SafePath.Tests;
+namespace SafePath.Tests.Shared;
 
 /// <summary>
 /// <see cref="PathTooLongException"/> includes the NUL terminator added through UTF-8/UTF-16 marshalling. <br/>
@@ -145,7 +146,7 @@ public class PathLengthTests
         );
     }
 
-    private static string BuildPath(int totalLength)
+    internal static string BuildPath(int totalLength)
     {
         var isWindows = OperatingSystem.IsWindows();
         var root = isWindows ? "C:\\" : "/";

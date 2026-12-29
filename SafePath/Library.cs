@@ -18,52 +18,158 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+using System.Collections.Frozen;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
 namespace SafePath;
 
-/// <summary> A lightweight cross-platform library for path classification and validation on Windows, macOS, Linux, and FreeBSD. </summary>
-/// <remarks> Extension functionality is bundled with <see cref="Library"/>. <br/> 
-/// This logic exists at: <c>SafePath/Library.ValidateHandle.cs</c> and <c>SafePath/Library.Traverse.cs</c><br/>
-/// This design decision was put forth prior to the release of v1.0.0.0.
+/// <summary>
+/// A lightweight cross-platform library for path classification and validation on Windows, macOS, Linux, and FreeBSD.
+/// </summary>
+/// <remarks>
+/// Extension functionality is bundled with <see cref="Library"/>.
+/// <para>This logic exists at:</para>
+/// <list type="termdef">
+///     <item>
+///         <term><b>SafePath/Library.Traverse.Unix.cs</b></term>
+///         <description>Unix specific path classification and validation logic.</description>
+///     </item>
+///     <item>
+///         <term><b>SafePath/Library.ValidateHandle.cs</b></term>
+///         <description>
+///             Cross-platform handle validation logic to ensure the file associated with the provided path was not swapped. <br/>
+///             
+///             <list type="termdef">
+///                 <item>
+///                     <term><b>Windows</b></term>
+///                     <description>Uses <see cref="FileIdInfo.Identifier"/>.</description>
+///                 </item>
+///                 <item>
+///                     <term><b>Unix/Linux: </b></term>
+///                     <description>Uses <see cref="Stat.st_ino"/>.</description>
+///                 </item>
+///             </list>
+///         
+///         </description>
+///     </item>
+///     <item>
+///         <term><b>SafePath/Library.Windows</b></term>
+///         <description>
+///             Windows-specific hardening of <b><see cref="File.OpenHandle"/></b>. <br/> <br/> 
+/// 
+///             This exposes <b><see cref="TryOpenHandleNoFollow"/></b> whose syntax functionality matches the following Unix/Linux functions:
+///             <list type="bullet">
+///                 <item><b><see cref="OpenAtManaged(string, int?, out Microsoft.Win32.SafeHandles.SafeFileHandle)"/></b></item>
+///                 <item><b><see cref="OpenAtManaged(string, FileAccess, out Microsoft.Win32.SafeHandles.SafeFileHandle)"/></b></item>
+///             </list>
+///         </description>
+///     </item>
+/// </list>
+/// <para>This design decision was put forth prior to the release of v1.0.0.0.
+/// </para>
 /// </remarks>
+
 public static partial class Library
 {   
 
-    # region Private Static Fields 
+    # region Private/Internal Static Fields 
 
     /// <summary>
     /// Resolves the current system's root path. <br/>
     /// <b>Windows:</b> A named drive (i.e: <c>C:\</c>) <br/>
     /// <b>Unix-Like:</b> <c>/</c>
     /// </summary>
-    private static string? SystemRootPath => Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.System));
+    private static Lazy<string> _systemRootPath = new(() => {
+        
+        string? systemFolder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    /// <summary> Covers Unix-Like machines; Linux, macOS, FreeBSD, etc. </summary>
-    private static readonly string[] UnixReservedPaths =
-    [   
-        // Linux/Unix-like
-        "/dev", "/proc", "/sys", "/run", "/var/run", "/boot", "/etc",
-        "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/usr/bin",
-        "/usr/sbin", "/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libx32",
+        if (systemFolder is null || systemFolder.Length == 0)
+        {
+            throw new ArgumentException(
+                message: "Unable to determine the root path of the current host.", 
+                new Exception(
+                    systemFolder is null ? 
+                        "systemFolder is null in _systemRootPath." : 
+                        "systemFolder.Length is zero."
+                    )
+                );
+        }
 
-        // macOS
+        return Path.GetPathRoot(systemFolder) ?? 
+            throw new ArgumentException("Unable to determine the root path of the current host.");
+    });
+
+    internal static string SystemRootPath => _systemRootPath.Value;
+
+
+    [SupportedOSPlatform("windows")]
+    private static readonly Lazy<string> _windowsBootDriveLetter = new(() =>
+    {
+        var root = SystemRootPath;
+        if (string.IsNullOrEmpty(root) || root.Length < 2) {
+            throw new InvalidOperationException($"Unable to determine Windows boot drive letter {"from "+ root ?? ""}.");
+        }
+
+        return root[..1].TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar, ':');
+    });
+
+    [SupportedOSPlatform("windows")]
+    internal static string WindowsBootDriveLetter => _windowsBootDriveLetter.Value;
+
+    /// <summary> Paths reserved across both Unix-like and Linux hosts. </summary>
+    private static readonly string[] CommonUnixReservedPaths =
+    [
+        "/dev", "/proc", "/var/run", "/etc", "/bin", "/sbin", "/lib", "/root",
+        "/var/lib", "/usr", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/local/bin",
+    ];
+
+    /// <summary> Paths reserved on Linux hosts. </summary>
+    private static readonly string[] LinuxReservedPaths =
+    [
+        "/sys", "/run", "/boot", "/boot/efi",
+        "/lib32", "/lib64", "/libx32",
+        "/usr/lib32", "/usr/lib64", "/usr/libx32",
+        "/libexec",
+    ];
+
+    /// <summary> Paths reserved on FreeBSD hosts. </summary>
+    private static readonly string[] FreeBsdReservedPaths =
+    [
+        "/boot", "/libexec", "/usr/lib32", "/compat", "/rescue",
+    ];
+
+    /// <summary> Paths reserved on macOS hosts. </summary>
+    private static readonly string[] MacOsReservedPaths =
+    [
         "/System", "/Library", "/Applications", "/Volumes", "/cores",
-        "/compat", "/rescue", "/boot/efi",
 
-        // macOS (Extended)
         // A unique quirk of the Darwin kernel, is that "/etc", "/var", and "/tmp" are symlinks to "/private".
         // In SafePath v0.1.0.0-prerelease:
         // These symlinks would be incorrectly classified as reserved directories, despite "/private" itself not being reserved.
         // This had an unintended consequence on ScratchSpace.CreateFile(), which lead to the created file sharing this misclassification.
-        // 
-        // As of SafePath v0.1.1.0, "/var/folders/*" and "/private/tmp" are correctly identified with ValidationFlags.IsNotReserved
+        //
+        // As of SafePath v1.0.0.0, "/var/folders/*" and "/private/tmp" are correctly identified with ValidationFlags.IsNotReserved
         "/private/etc", "/private/var/run", "/private/var/db", "/private/var/root", "/private/var/vm",
     ];
 
+    /// <summary> Reserved unix paths for the current host (determined at runtime). </summary>
+    /// <remarks> On Windows, and unrecognized linux distros, this will be an empty array. </remarks>
+    private static readonly string[] UnixReservedPaths = GetUnixReservedPaths();
+
+    /// <summary> Builds an array of paths that are reserved by any Unix/Linux host. </summary>
+    /// <returns> The array of paths that was built, this will be empty on Windows or unrecognized hosts. </returns>
+    private static string[] GetUnixReservedPaths() => true switch
+    {
+        _ when OperatingSystem.IsLinux()   => [.. CommonUnixReservedPaths, .. LinuxReservedPaths],
+        _ when OperatingSystem.IsMacOS()   => [.. CommonUnixReservedPaths, .. MacOsReservedPaths],
+        _ when OperatingSystem.IsFreeBSD() => [.. CommonUnixReservedPaths, .. FreeBsdReservedPaths],
+        _ => []
+    };
+
     /// <summary> The characters rejected when <c>rejectSubAndSuperscriptChars</c> is set to <c>true</c>. </summary>
+    [SupportedOSPlatform("windows")]
     private static readonly char[] SubscriptAndSuperscriptChars = [
         // SubscriptDigits
         '₀', // U+2080
@@ -124,24 +230,33 @@ public static partial class Library
         '⊋', // U+228B (Superset Of With Not Equal To)
     ];
 
-
+    
     /// <summary> Covers the system directories on the Windows boot drive. </summary>
-    private static readonly string[] WindowsReservedPaths = [
-        $"{SystemRootPath}Windows", 
-        $"{SystemRootPath}Program Files", $"{SystemRootPath}Program Files (x86)", $"{SystemRootPath}ProgramData", 
+    [SupportedOSPlatform("windows")]
+    private static readonly Lazy<string[]> _windowsReservedPaths = new(() =>
+    [
+        $"{SystemRootPath}Windows", $"{SystemRootPath}Windows::$INDEX_ALLOCATION",
+        $"{SystemRootPath}Program Files", $"{SystemRootPath}Program Files (x86)", $"{SystemRootPath}ProgramData",
         $"{SystemRootPath}System Volume Information", $"{SystemRootPath}$Recycle.Bin", $"{SystemRootPath}Recovery",
-    ];
+        @$"\\localhost\{WindowsBootDriveLetter}$\Windows"
+    ]);
+
+
+    [SupportedOSPlatform("windows")]
+    internal static string[] WindowsReservedPaths => _windowsReservedPaths.Value;
 
     /// <summary> While most of these are not used directly by any modern versions of Windows, they are used indirectly via DOS compatibility layers. </summary>
-    private static readonly HashSet<string> WindowsReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase) 
+    [SupportedOSPlatform("windows")]
+    internal static readonly HashSet<string> WindowsReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase) 
     {
-        "CON", "PRN", "AUX", "NUL",
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+        "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     };
 
     /// <summary> A collection of supported conditional pairings, built from the members of <c>ValidationFlags</c>.</summary>
-    private static readonly Condition[] Conditions = [
+    internal static readonly Condition[] Conditions = [
         new(ValidationFlags.IsBlockDevice, ValidationFlags.IsNotBlockDevice, "a block device", [OSPlatform.Windows]),
         new(ValidationFlags.IsDirectory, ValidationFlags.IsNotDirectory, "a directory", []),
         new(ValidationFlags.IsFile, ValidationFlags.IsNotFile, "a file", []),
@@ -152,7 +267,7 @@ public static partial class Library
     ];
 
     /// <summary> Whether or not the current platform is a Unix-like machine. </summary>
-    private static readonly bool IsUnixLike = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD();
+    internal static readonly bool IsUnixLike = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD();
 
     /// <summary> 
     /// Used in <see cref="LStatManaged"/> to determine if the entry point needs <c>"$INODE64"</c> to avoid usage of the legacy 32-bit <c>"ino_t"</c> layout. 
@@ -164,7 +279,7 @@ public static partial class Library
     /// 
     /// Reference: https://manpagez.com/man/2/lstat/#:~:text=An%20lstat()%20function%20call%20appeared%20in%204.2BSD.
     /// </remarks>
-    private static bool IsIntelMac => OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+    internal static bool IsIntelMac => OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
 
     #endregion
 
@@ -241,11 +356,14 @@ public static partial class Library
         
     }
 
-    /// <summary> Represents the result of a call to SafePath.Validate(); </summary>
+    /// <summary> Represents the result of a call to <see cref="Validate"/></summary>
     /// <param name="IsValid">true if the path is valid, otherwise false.</param>
-    /// <param name="Requested">A collection of requested PathValidationFlags seperated by the bitwise OR op '|'</param>
-    /// <param name="Identified">A collection of identified PathValidationFlags computed by SafePath.Identify()</param>
-    /// <param name="FullPath">The absolute path on disk that was resolved using the provided path, or null.</param>
+    /// <param name="Requested">
+    /// A collection of requested <see cref="ValidationFlags"/> seperated by the bitwise OR op <c>'|'</c>
+    /// </param>
+    /// <param name="Identified">
+    /// A collection of identified <see cref="ValidationFlags"/> computed by <see cref="Identify"/> </param>
+    /// <param name="FullPath">The absolute path on disk that was resolved using the provided path, or <c>null</c>.</param>
     /// <param name="FailureReason">A nullable string dictating the reason for failure.</param>
     public sealed record PathValidationResult(
         bool IsValid, 
@@ -255,36 +373,17 @@ public static partial class Library
         string? FailureReason
     );
 
-    /// <summary> Represents data used for determination in SafePath.Evaluate(); </summary>
-    /// <param name="Positive">The flag representing a positive match for this condition.</param>
-    /// <param name="Negative">The flag representing a negative match for this condition.</param>
-    /// <param name="Name">A short identifier for the current condition.</param>
-    /// <param name="UnsupportedPlatforms">The platforms that do not support this condition </param>
-    public sealed record Condition(ValidationFlags Positive, ValidationFlags Negative, string Name, OSPlatform[] UnsupportedPlatforms);
-
     /// <summary> Validates that the provided path matches the identity put forth by the requested <c>ValidationFlags</c>. </summary>
     /// <param name="path">The path to use for determination</param>
     /// <param name="requested">The desired <c>ValidationFlags</c> to match against the provided path.</param>
     /// <param name="rejectSubAndSuperscriptChars">Whether or not subscript characters should be rejected outright, with no exceptions.</param>
     /// <returns>A <see cref="PathValidationResult"/> record containing data collected during the determination process.</returns>
-    /// <exception cref="ArgumentException"></exception>
+    /// <exception cref="ArgumentException"/>
+    /// <exception cref="InvalidCastException"/>
+    /// <exception cref="PathTooLongException"/>
     public static PathValidationResult Validate(string path, ValidationFlags requested, bool rejectSubAndSuperscriptChars = false)
     {
-        if (PathIsEmptyOrTooLong(path, out var exception)) {
-            throw exception!;
-        } 
-
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-
-        if (rejectSubAndSuperscriptChars && HasSubscriptChars(path)) { 
-            throw new ArgumentException("The provided path contains invalid subscript character(s)"); 
-        }
-
-        // Null path characters result in truncation during marshalling for lstat(2) / statx(2).
-        // Therefore, a path containing a null char is to be rejected.
-        if (path.Contains('\0')) { 
-            throw new ArgumentException("The provided path contains a null character."); 
-        }
+        RunPreValidationChecks(path, requested, rejectSubAndSuperscriptChars);
 
         TryGetFullPath(path, out string? fullPath);
 
@@ -296,10 +395,47 @@ public static partial class Library
         // In further unit testing:
         // - A negative ValidationFlags (IsNot*) returned UnixFileType.Unknown where UnixFileType.None was expected.
         // 
-        // As of SafePath v0.1.1.0 this has been corrected.
+        // As of SafePath v1.0.0.0 this has been corrected.
         var failureString = result.FailureReason ?? Evaluate(requested, identified);
 
         return new PathValidationResult(failureString is null, requested, identified, fullPath, failureString);
+    }
+
+    /// <summary> A collection of the 2187 (3^7) validation combinations of <see cref="ValidationFlags"/>. </summary>
+    /// <remarks> <b>Notes:</b> <br/>
+    /// <list type="bullet">
+    /// <item> Each combination contains 3 options, (<c>None</c>, <c>Is*</c>, and <c>IsNot*</c>). </item>
+    /// <item> Contradicting flags are therefore not supported, i.e: <c>ValidationFlags.IsFile | ValidationFlags.IsNotFile</c>. </item>
+    /// </list>
+    /// </remarks>
+    private static readonly FrozenSet<ValidationFlags> SupportedFlagCombos = GetSupportedFlagCombos().ToFrozenSet();
+
+    /// <summary> Builds the collection used by <see cref="SupportedFlagCombos"/> </summary>
+    private static IEnumerable<ValidationFlags> GetSupportedFlagCombos()
+    {
+        int endingPos = 1;
+        for (int pos = 0; pos < Conditions.Length; pos++) { endingPos *= 3; }
+
+        for (int pos = 0; pos < endingPos; pos++)
+        {
+            var flags = ValidationFlags.None;
+            int currentPos = pos;
+
+            for (int i = 0; i < Conditions.Length; i++)
+            {
+                // Appending each flag based on the current pos within the iteration of Conditions.
+                flags |= (currentPos % 3) switch 
+                {
+                    1 => Conditions[i].Positive, // Is*
+                    2 => Conditions[i].Negative, // IsNot*
+                    _ => ValidationFlags.None,   // None
+                };
+
+                currentPos /= 3;
+            }
+
+            yield return flags;
+        }
     }
 
     /// <summary> Determines whether or not the provided path represents a symbolic link to another path on disk. </summary>
@@ -311,33 +447,87 @@ public static partial class Library
     /// </remarks>
     /// <param name="path">The path to use for determination.</param>
     /// <returns><c>true</c>If the path represents a symbolic link to another path on disk, otherwise <c>false</c></returns>
+    /// <exception cref="ArgumentException"/>
+    /// <exception cref="InvalidCastException"/>
+    /// <exception cref="PathTooLongException"/>
     public static bool IsSymlink(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        
+        if (path.Contains('\0')) {
+            throw new ArgumentException("The provided path contains a null character.");
+        }
+
+        if (PathIsEmptyOrTooLong(path, out var badInput)) { throw badInput!; }
 
         TryGetFullPath(path, out var fullPath);
 
         // Fixes 3 different TOCTOU race conditions that were not guarded against in SafePath v0.1.0.0-prerelease.
         var identity = ValidateParentsOfIdentity(GetPathIdentity(fullPath!));
 
-        return identity.FailureReason is null ? identity.IsSymlink : throw new IOException(identity.FailureReason);
+        if (identity.FailureReason is null) { return identity.IsSymlink; }
+
+        if (identity.FailureReason.Contains("however your OS only supports paths", StringComparison.OrdinalIgnoreCase)) {
+            throw new PathTooLongException(identity.FailureReason);
+        }
+
+        throw new IOException(identity.FailureReason);
     }
 
     /// <summary> Checks whether or not the provided path is a named pipe (FIFO) </summary>
     /// <param name="path">The path to use for determination</param>
     /// <returns><c>true</c> if the provided path is a named pipe (FIFO), otherwise <c>false</c></returns>
-    public static bool IsPipe(string path) => GetUnixFileType(path) == UnixFileType.Fifo;
+    /// <exception cref="ArgumentException"/>
+    /// <exception cref="InvalidCastException"/>
+    /// <exception cref="PathTooLongException"/>
+    public static bool IsPipe(string path) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        
+        if (path.Contains('\0')) {
+            throw new ArgumentException("The provided path contains a null character.");
+        }
+
+        if (PathIsEmptyOrTooLong(path, out var badInput)) { throw badInput!; }
+
+        return GetUnixFileType(path) == UnixFileType.Fifo;
+    }
 
     /// <summary> Checks whether or not the provided path is a Unix socket. </summary>
     /// <param name="path">The path to use for determination</param>
     /// <returns><c>true</c> if the provided path is a Unix socket, otherwise <c>false</c></returns>
-    public static bool IsSocket(string path) => GetUnixFileType(path) == UnixFileType.DomainSocket;
+    /// <exception cref="ArgumentException"/>
+    /// <exception cref="InvalidCastException"/>
+    /// <exception cref="PathTooLongException"/>
+    public static bool IsSocket(string path) { 
+        
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        
+        if (path.Contains('\0')) {
+            throw new ArgumentException("The provided path contains a null character.");
+        }
+
+        if (PathIsEmptyOrTooLong(path, out var badInput)) { throw badInput!; }
+
+        return GetUnixFileType(path) == UnixFileType.DomainSocket;
+    }
+
 
     /// <summary> Checks whether or not the provided path is a Unix block device. </summary>
     /// <param name="path">The path to use for determination.</param>
     /// <returns><c>true</c> if the provided path is a Unix block device, otherwise <c>false</c></returns>
+    /// <exception cref="ArgumentException"/>
+    /// <exception cref="InvalidCastException"/>
+    /// <exception cref="PathTooLongException"/>
     public static bool IsBlockDevice(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        
+        if (path.Contains('\0')) {
+            throw new ArgumentException("The provided path contains a null character.");
+        }
+
+        if (PathIsEmptyOrTooLong(path, out var badInput)) { throw badInput!; }
+
         if (GetUnixFileType(path) == UnixFileType.BlockDevice) { return true; }
 
         // This generic catchall for '/dev/*' adds a behavior change that is not present in any other Is* function.
@@ -426,24 +616,41 @@ public static partial class Library
 
     # region Internal Library Utilities
 
+     /// <summary> Represents data used for determination in <see cref="Evaluate"/>  </summary>
+    /// <param name="Positive">The flag representing a positive match for this condition.</param>
+    /// <param name="Negative">The flag representing a negative match for this condition.</param>
+    /// <param name="Name">A short identifier for the current condition.</param>
+    /// <param name="UnsupportedPlatforms">The platforms that do not support this condition </param>
+    internal sealed record Condition(
+        ValidationFlags Positive, ValidationFlags Negative, string Name, OSPlatform[] UnsupportedPlatforms
+    );
+
     /// <summary> Represents the result of a call to <see cref="Identify"/>. </summary>
     /// <param name="FullPath">A nullable string representing either the absolute path resolved by TryGetFullPath(), or <c>null</c>.</param>
     /// <param name="Exists"><c>true</c> if the path exists, otherwise <c>false</c>.</param>
     /// <param name="FileType">The UnixFileType resolved from the provided path. Note: symlinks are never followed.</param>
     /// <param name="IsDirectory"><c>true</c> if the path is a directory, otherwise <c>false</c>.</param>
     /// <param name="IsSymlink"><c>true</c> if the path is a symlink, or an NTFS reparse point on Windows, otherwise <c>false</c>.</param>
-    /// <param name="Dev">The device id on Unix-like/Linux, or 0 on Windows.</param>
-    /// <param name="Ino">The inode number on Unix-like/Linux or 0 on Windows.</param>
+    /// <param name="Dev">
+    /// On Unix-like/Linux, <see cref="Stat.st_dev"/>. <br/>
+    /// On Windows, <see cref="FileIdInfo.VolumeSerialNumber"/>.
+    /// </param>
+    /// <param name="Ino">
+    /// On Unix-like/Linux, <see cref="Stat.st_ino"/>. <br/>
+    /// On Windows, <see cref="FileIdInfo.Identifier"/>.
+    /// </param>
     /// <param name="FailureReason">A nullable string dictating the reason for failure.</param>
+    /// <param name="SymlinkParent">The parent symlink that caused <paramref name="IsSymlink"/> to be set to true. </param>
     internal readonly record struct PathIdentity(
         string? FullPath,
-        bool Exists, 
-        UnixFileType FileType, 
-        bool IsDirectory, 
+        bool Exists,
+        UnixFileType FileType,
+        bool IsDirectory,
         bool IsSymlink,
-        ulong Dev, 
-        ulong Ino, 
-        string? FailureReason
+        UInt128 Dev,
+        UInt128 Ino,
+        string? FailureReason,
+        string? SymlinkParent = null
     );
 
     /// <summary> Identifies the positive (Is*) <c>ValidationFlags</c> that pertain to the provided path. </summary>
@@ -490,7 +697,7 @@ public static partial class Library
             }
         }
 
-        // As of SafePath v0.1.1.0: 
+        // As of SafePath v1.0.0.0: 
         // 
         // The result of a single identification call is shared across all checks against members of ValidationFlags
         // 
@@ -523,7 +730,7 @@ public static partial class Library
         // A symlink provides its target's Unix file type. 
         // The target's Unix file type is expressed as a single bit.
         // It should not be confused with UnixFileType, which is represented by a ushort (UInt16).
-        if (result.FileType == UnixFileType.Symlink) {
+        if (!OperatingSystem.IsWindows() && result.FileType == UnixFileType.Symlink) {
             var target = GetTargetFileType(fullPath!);
             isDirectory = target == UnixFileType.Directory;
             isFile = target == UnixFileType.RegularFile;
@@ -601,6 +808,31 @@ public static partial class Library
         }
     }
 
+    /// <summary>
+    /// Determines whether or not the <paramref name="requested"/> flags are valid. 
+    /// </summary>
+    /// <param name="requested">The <see cref="ValidationFlags"/> to use for determination.</param>
+    /// <returns><c>true</c> if the <paramref name="requested"/> flags are invalid, otherwise <c>false</c></returns>
+    internal static bool RequestedFlagsAreInvalid(ValidationFlags requested) => !SupportedFlagCombos.Contains(requested);
+    // {
+    //     return (requested & ~(
+    //         ValidationFlags.IsNotBlockDevice |
+    //         ValidationFlags.IsNotDirectory |
+    //         ValidationFlags.IsNotFile |
+    //         ValidationFlags.IsNotPipe | 
+    //         ValidationFlags.IsNotSymlink | 
+    //         ValidationFlags.IsNotSocket |
+    //         ValidationFlags.IsNotReserved |
+    //         ValidationFlags.IsBlockDevice |
+    //         ValidationFlags.IsDirectory |
+    //         ValidationFlags.IsFile |
+    //         ValidationFlags.IsPipe |
+    //         ValidationFlags.IsSymlink | 
+    //         ValidationFlags.IsSocket |
+    //         ValidationFlags.IsReserved
+    //     )) != 0;    
+    // }
+
     # endregion
     
     # region Private Library Utilities
@@ -610,7 +842,7 @@ public static partial class Library
     /// <b>Windows:</b> Calls <c>File.GetAttributes()</c>. <br/>
     /// <b>Unix-Like:</b> Calls <c>lstat(2)</c>.<br/>
     /// <b>Linux</b>Calls <c>statx(2)</c>
-    /// As of SafePath v0.1.1.0 the following applies:
+    /// As of SafePath v1.0.0.0 the following applies:
     /// <list type="bullet">
     ///  
     /// <item> A non-existent path is not treated as an error (represented by -1), however, all other exit codes are. </item> 
@@ -626,19 +858,20 @@ public static partial class Library
         {
             try
             {
-                var pathAttributes = File.GetAttributes(fullPath);
-                var isDirectory = pathAttributes.HasFlag(FileAttributes.Directory);
-                
-                var type = isDirectory ? UnixFileType.Directory : UnixFileType.RegularFile;
-                
+                var handleInfo = GetWindowsPathInfo(fullPath);
+
+                var isDirectory = handleInfo.Attributes.HasFlag(FileAttributes.Directory);
+                var type = handleInfo.SpecialType ??
+                    (isDirectory ? UnixFileType.Directory : UnixFileType.RegularFile);
+
                 return new PathIdentity(
                     FullPath: fullPath,
-                    Exists: true, 
-                    FileType: type, 
-                    IsDirectory: isDirectory, 
-                    IsSymlink: IsWindowsReparsePoint(fullPath, pathAttributes), 
-                    Dev: 0, 
-                    Ino: 0, 
+                    Exists: true,
+                    FileType: type,
+                    IsDirectory: isDirectory,
+                    IsSymlink: handleInfo.IsSymlink ?? false,
+                    Dev: handleInfo.VolumeSerialNumber,
+                    Ino: handleInfo.Identifier,
                     FailureReason: null
                 );
             }
@@ -766,7 +999,7 @@ public static partial class Library
             // - SafePath does not guarantee the existence of parent directories recursively walked from identify.FullPath
             if (!parentIdentity.Exists) { return identity; }
 
-            if (parentIdentity.IsSymlink) { return identity with { IsSymlink = true }; }
+            if (parentIdentity.IsSymlink) { return identity with { IsSymlink = true, SymlinkParent = parent }; }
         }
 
         return identity;
@@ -839,7 +1072,7 @@ public static partial class Library
         bool hasPositive = identified.HasFlag(condition.Positive);
 
         // Ensuring only ValidationFlags that were requested are checked. 
-        // This check was not present in SafePath v0.1.1.0.
+        // This check was not present in SafePath v1.0.0.0.
         // This lead to unintended behavior where every call would fail when a machine did not support a given condition.
         if (!wantsPositive && !wantsNegative) { return; }
 
@@ -892,11 +1125,63 @@ public static partial class Library
         return ftc > (int)ValidationFlags.None && (reqFlag & ftc) == ftc;
     }
 
+    private static bool WindowsPathHasRejectedChars(string path, bool shouldReject) => 
+        OperatingSystem.IsWindows() && 
+        shouldReject && 
+        HasSubscriptChars(path);
+
     /// <summary> Checks whether or not the provided path is reserved by Windows. </summary>
     /// <param name="path">The path to use for determination.</param>
     /// <param name="comparison">A <c>StringComparison</c> member</param>
     /// <returns><c>true</c> if the path is reserved, otherwise <c>false</c>.</returns>
-    private static bool IsReservedWindowsPath(string path, StringComparison comparison) => IsReservedBySystem(path, WindowsReservedPaths, comparison);
+    [SupportedOSPlatform("windows")]
+    private static bool IsReservedWindowsPath(string path, StringComparison comparison) 
+    {
+        path = LocalizeAdminSharePath(path);
+
+        if (IsReservedBySystem(path, WindowsReservedPaths, comparison)) { return true; }
+
+        var adminShareRootPath = $@"\\localhost\{WindowsBootDriveLetter}$";
+
+        if (!path.StartsWith(adminShareRootPath, comparison)) { return false; }
+
+        var remainingSegment = path[adminShareRootPath.Length..];
+
+        // If the path is the adminShareRootPath, it should not be reserved.
+        if (remainingSegment.Length == 0) { return false; }
+
+
+        var firstCharInvalid = remainingSegment[0] != Path.DirectorySeparatorChar && 
+                               remainingSegment[0] != Path.AltDirectorySeparatorChar;
+
+        if (firstCharInvalid) { return false; }
+
+        var localPath = SystemRootPath + remainingSegment.TrimStart(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]
+        );
+
+        var localSanitizedPath = LocalizeAdminSharePath(localPath);
+        
+        return IsReservedBySystem(localSanitizedPath, WindowsReservedPaths, comparison);
+    }
+
+    /// <summary> Removes the admin share prefix from the provided <paramref name="path"/>, if present. </summary>
+    /// <remarks> <paramref name="path"/> is not modified, unless <c>"\\localhost\&lt;BootDriveLetter&gt;$"</c> is present at the start of the string. </remarks>
+    /// <param name="path">The path to evaluate.</param>
+    /// <returns>The localized representation of <paramref name="path"/>.</returns>
+    [SupportedOSPlatform("windows")]
+    private static string LocalizeAdminSharePath(string path)
+    {   
+        // Named drive paths, device paths, and network paths (including UNC) aren't modified.
+        if (path.Length >= 2 && path[1] == ':' && char.IsLetter(path[0]))
+        {
+            var adminShareColonIndex = path.IndexOf(':', 2);
+            return adminShareColonIndex < 0 ? 
+                path : 
+                path[..adminShareColonIndex];
+        }
+        return path;
+    }
 
     /// <summary> Checks whether or not the provided path is reserved by Unix. </summary>
     /// <param name="path">The path to use for determination.</param>
@@ -915,11 +1200,19 @@ public static partial class Library
         {
             if (path.Equals(systemPath, comparison)) { return true; }
 
-            var endsWithSeperator = systemPath.EndsWith(Path.DirectorySeparatorChar) || systemPath.EndsWith(Path.AltDirectorySeparatorChar);
-            var withSeperator = endsWithSeperator ? systemPath : systemPath + Path.DirectorySeparatorChar;
-            var withAltSeperator = endsWithSeperator ? systemPath : systemPath + Path.AltDirectorySeparatorChar;
+            var endsWithSeperator = systemPath.EndsWith(Path.DirectorySeparatorChar) || 
+                                    systemPath.EndsWith(Path.AltDirectorySeparatorChar);
+            
+            var withSeperator = endsWithSeperator ? 
+                                systemPath : 
+                                systemPath + Path.DirectorySeparatorChar;
+            
+            var withAltSeperator = endsWithSeperator ? 
+                                   systemPath : 
+                                   systemPath + Path.AltDirectorySeparatorChar;
 
-            var startsWithSeperator = path.StartsWith(withSeperator, comparison) || path.StartsWith(withAltSeperator, comparison);
+            var startsWithSeperator = path.StartsWith(withSeperator, comparison) || 
+                                      path.StartsWith(withAltSeperator, comparison);
 
             if (startsWithSeperator) { return true; }
         }
@@ -940,6 +1233,7 @@ public static partial class Library
     /// <summary> Checks whether or not the provided path is reserved for Windows Device names. </summary>
     /// <param name="path">The path to validate.</param>
     /// <returns>Returns <c>true</c> if the path is reserved, otherwise <c>false</c>.</returns>
+    [SupportedOSPlatform("windows")]
     private static bool HasWindowsReservedDeviceName(string path)
     {
         var pathSegments = path.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
@@ -960,6 +1254,7 @@ public static partial class Library
     /// <summary> Determines whether or not the provided path contains substring chars as defined by Subscripts. </summary>
     /// <param name="path">The path to use for determination.</param>
     /// <returns><c>true</c> if the path contains at least one of the characters in <see cref="SubscriptAndSuperscriptChars"/>, otherwise <c>false</c></returns>
+    [SupportedOSPlatform("windows")]
     private static bool HasSubscriptChars(string path) => SubscriptAndSuperscriptChars.Any(path.Contains);
 
     /// <summary> A runtime safe wrapper around <c>Path.GetFullPath</c> that swallows errors, unless a debugger is attached.</summary>
@@ -988,10 +1283,10 @@ public static partial class Library
 
     # endregion
 
-    # region Internal UnixFileType declaration, and mapping functions.
+    # region UnixFileType declaration, and mapping functions.
 
     /// <summary> Represents the file type of a provided Unix path.</summary>
-    internal enum UnixFileType { 
+    public enum UnixFileType { 
 
         /// <summary> Unix file types are not supported on this platform; this is used for handling cross compatibility with Windows 10/11. </summary>
         None, 
@@ -1060,14 +1355,20 @@ public static partial class Library
     /// <summary> Resolves the UnixFileType of the provided path using lstat(2) or statx(2). </summary>
     /// <param name="path">The path to use for determination.</param>
     /// <returns>
-    /// <b>Windows</b> machines will always return <see cref="UnixFileType.None"/> <br/>
-    /// <b>Unix-like</b> machines, will return the appropriate <see cref="UnixFileType.None"/>
+    /// <b>Windows</b> machines will always return <see cref="UnixFileType.None"/>, or throw an exception if <paramref name="path"/> is invalid.<br/>
+    /// <b>Unix-like</b> machines, will return the appropriate <see cref="UnixFileType"/>
     /// </returns>
-    internal static UnixFileType GetUnixFileType(string path)
+    public static UnixFileType GetUnixFileType(string path)
     {
-        if (OperatingSystem.IsWindows()) { return UnixFileType.None; }
-
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        if (path.Contains('\0')) {
+            throw new ArgumentException("The provided path contains a null character.");
+        }
+
+        if (PathIsEmptyOrTooLong(path, out var badInput)) { throw badInput!; }
+
+        if (OperatingSystem.IsWindows()) { return UnixFileType.None; }
 
         var exitCode = LStatManaged(Path.GetFullPath(path), out var st);
 
@@ -1080,7 +1381,7 @@ public static partial class Library
     }
 
     /// <summary> Maps the various type_t bits of a raw <c>st_mode</c> to a <see cref="UnixFileType"/> member. </summary>
-    /// <remarks> As of SafePath v0.1.1.0 this functionality was moved out of <c>GetUnixFileType</c>. <see cref="PathIdentity"/> now utilizes the same mapping function as SafePath's API. </remarks>
+    /// <remarks> As of SafePath v1.0.0.0 this functionality was moved out of <c>GetUnixFileType</c>. <see cref="PathIdentity"/> now utilizes the same mapping function as SafePath's API. </remarks>
     /// <param name="mode">The raw st_mode value from <c>lstat(2)/statx(2)</c>.</param>
     /// <returns>The appropriate <see cref="UnixFileType"/>, or <c>Unknown</c> if the type_t bits are not recognized.</returns>
     internal static UnixFileType ToUnixFileType(uint mode)
@@ -1186,7 +1487,7 @@ public static partial class Library
     /// <summary> A struct used for tracking the st_dev, st_ino, and st_mode bytes. </summary>
     
     /// <remarks>
-    /// As of SafePath v0.1.1.0, this struct was broken off into <see cref="StatLayout"/>. <br/>
+    /// As of SafePath v1.0.0.0, this struct was broken off into <see cref="StatLayout"/>. <br/>
     /// Now stat fields on Linux are read from a buffer (provided by the kernel) using the offsets defined in the newly implemented <see cref="StatLayout"/>. <br/> 
     /// Previously an explicit layout was used for marshalling, however, this was extremely brittle, only supporting x86 glibc/musl. <br/>
     /// This API change allowed for the inclusion of glibc/musl support on ARM64 (aarch64). <br/>
@@ -1451,7 +1752,6 @@ public static partial class Library
     private static partial int LStatNativeIntelMac(string path, [In, Out] byte[] buffer);
     
     # endregion
-
     
 
 }
