@@ -28,7 +28,7 @@ namespace SafePath;
 /// The file contains hardened path traversal logic for the following Unix-like and Linux platforms: <br/>
 /// - FreeBSD 12+ [X64 and ARM64]
 /// - macOS 12+ [X64 and ARM64] 
-/// - Linux 5.5 or older [X64 and ARM64] (Glibc 2.28+ or Musl 1.2.4+) 
+/// - Linux 5.5 or older [X64 and ARM64] (Glibc 2.28+ or Musl 1.2.5+) 
 ///
 public static partial class Library
 {
@@ -102,7 +102,7 @@ public static partial class Library
     /// </summary>
     /// <remarks>References: <br/>
     /// <list type="bullet">
-    /// <item><b>FreeBSD 12+</b>: https://cgit.freebsd.org/src/tree/sys/sys/fcntl.h#n135</item>
+    /// <item><b>Linux only.</b> On FreeBSD this value is O_VERIFY.</item>
     /// <item><b>Linux (glibc)</b>:
     ///     <list type="bullet">
     ///     <item>X64: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/bits/fcntl-linux.h.html#_M/__O_PATH</item>
@@ -143,21 +143,52 @@ public static partial class Library
     internal static int O_DIRECTORY =>
         OperatingSystem.IsFreeBSD() ? 0x20000 :
         OperatingSystem.IsMacOS() ? 0x00100000 : 
-        !OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64)
-            ? throw new PlatformNotSupportedException("O_DIRECTORY is only defined on FreeBSD, macOS and Linux machines.") :
-        RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 0x4000 :
-        0x10000;
+        ThrowIfNotLinuxOrGetLinuxDirectoryFlag();
+    
+    /// <summary>
+    /// Checks if the current host is a Linux x64 or ARM64 machine. <br/>
+    /// A <see cref="PlatformNotSupportedException"/> is thrown if not. 
+    /// </summary>
+    /// <returns>If no exception is thrown, the appropriate <c>O_DIRECTORY</c> constant is returned. </returns>
+    /// <exception cref="PlatformNotSupportedException"></exception>
+    private static int ThrowIfNotLinuxOrGetLinuxDirectoryFlag()
+    {
+        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64)) {
+            throw new PlatformNotSupportedException("O_DIRECTORY is only defined on FreeBSD, macOS and Linux machines.");
+        }
+
+        return GetOpenDirectoryFlagLinux(RuntimeInformation.ProcessArchitecture);
+    }
+
+    /// <summary> Conditionally returns the appropriate constant for <see cref="O_DIRECTORY"/> on Linux X64 and ARM64 respectively. </summary>
+    internal static int GetOpenDirectoryFlagLinux(Architecture architecture) => architecture == Architecture.Arm64 ? 0x4000 : 0x10000;
+
+    /// <summary> 
+    /// An alias of <c>O_EXEC</c> for FreeBSD only (not to be confused with <see cref="O_CLOEXEC"/>). <br/>
+    /// 
+    /// Opens a directory for metadata resolution only when the execute bit (x) is present, but not the read bit (r).
+    /// Use of O_PATH for regular files is to provide the equivalent of POSIX.1's O_EXEC functionality.
+    /// </summary>
+    /// <remarks> Reference: https://www.man7.org/linux/man-pages/man2/open.2.html#:~:text=One%20use%20of </remarks>
+    internal const int O_SEARCH = 0x40000;
 
     /// <summary> The open flags passed to openat(2) and openat2(2).  </summary>
     /// <remarks>References: <br/>
     /// <b>Linux (glibc and musl)</b>: <br/>
     /// <see cref="O_PATH"/> | <see cref="O_DIRECTORY"/> | <see cref="O_NOFOLLOW"/> | <see cref="O_CLOEXEC"/> <br/>
-    /// <b>macOS 12+ and FreeBSD 12+</b>: <br/>
+    /// <b>FreeBSD 12+</b>: <br/>
+    /// <see cref="O_SEARCH"/> | <see cref="O_DIRECTORY"/> | <see cref="O_NOFOLLOW"/> | <see cref="O_CLOEXEC"/> <br/>
+    /// <b>macOS 12+</b>: <br/>
     /// <see cref="O_RDONLY"/> | <see cref="O_DIRECTORY"/> | <see cref="O_NOFOLLOW"/> | <see cref="O_CLOEXEC"/>
     /// </remarks>      
     [UnsupportedOSPlatform("windows")]
     internal static int DirectoryOpenFlags =>
-        (OperatingSystem.IsLinux() ? O_PATH : O_RDONLY) | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+        true switch 
+        {
+            _ when OperatingSystem.IsLinux() => O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
+            _ when OperatingSystem.IsFreeBSD() => O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
+            _ => O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
+        };
 
     /// <summary> Resolves the <c>nint</c> associated with <paramref name="handle"/>. </summary>
     /// <param name="handle">The <see cref="SafeFileHandle"/> to resolve. </param>
