@@ -11,7 +11,7 @@ Coming in at only 64 kilobytes when compiled, it's small but powerful!
 | Linux 4.11+ (**glibc 2.28**+ or **musl 1.2.5**+)        | x64 + ARM64     |
 | WSL2 (Linux 4.11+ (**glibc 2.28**+ or **musl 1.2.5**+)) | x64 + ARM64     |
 
-### **Quick Start Guide:**
+## **Quick Start Guide:**
 
 <details>
 <summary>Click to open</summary>
