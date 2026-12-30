@@ -102,7 +102,7 @@ using var stream = new FileStream(opened.Handle, FileAccess.Read);
 <tr><td><strong>IsNotPipe</strong></td><td><p>Checks if the path doesn't represent a pipe (fifo).</p></td></tr>
 <tr><td><strong>IsNotSymlink</strong></td><td><p>Checks if the path doesn't represent a symlink.</p></td></tr>
 <tr><td><strong>IsNotSocket</strong></td><td><p>Checks if the path doesn't represent a Unix socket.</p></td></tr>
-<tr><td><strong>IsNotReserved</strong></td><td><p>Checks if the path is not reserved by one of the 4 supported OS.</p></td></tr>
+<tr><td><strong>IsNotReserved</strong></td><td><p>Checks if the path is not reserved by the current OS.</p></td></tr>
 <tr><td><strong>IsBlockDevice</strong></td><td><p>Checks if the path represents a Unix block device.</p></td></tr>
 <tr><td><strong>IsDirectory</strong></td><td><p>Checks if the path represents a directory.</p></td></tr>
 <tr><td><strong>IsFile</strong></td><td><p>Checks if the path represents a file.</p></td></tr>
