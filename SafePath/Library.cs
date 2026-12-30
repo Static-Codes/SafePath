@@ -798,14 +798,22 @@ public static partial class Library
             return false;
         }
 
+
+        #if DEBUG
+        
         catch (Exception ex)
         {
-            #if DEBUG
-                Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(PathIsEmptyOrTooLong)}(\"{path}\")");
-                Console.WriteLine($"[DEBUG]: Error: {ex}");
-            #endif
+            Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(PathIsEmptyOrTooLong)}(\"{path}\")");
+            Console.WriteLine($"[DEBUG]: Error: {ex}");
             return true;
         }
+
+        #else
+        
+        catch { return true; }
+    
+        #endif
+            
     }
 
     /// <summary>
@@ -1023,15 +1031,22 @@ public static partial class Library
                 : File.ResolveLinkTarget(fullPath, false);
         }
 
+
+        #if DEBUG
+        
         catch (Exception ex)
         {
-            #if DEBUG
-                Console.WriteLine($"Failed to determine if '{fullPath}' is has the NTFS Reparse Point attribute.");
-                Console.WriteLine($"[ERROR]: {ex}");
-            #endif
-
+            Console.WriteLine($"Failed to determine if '{fullPath}' is has the NTFS Reparse Point attribute.");
+            Console.WriteLine($"[ERROR]: {ex}");
             return false;
         }
+        
+        #else
+
+        catch { return false; }
+        
+        #endif
+
 
         return target is not null;
     }
@@ -1272,13 +1287,21 @@ public static partial class Library
             fullPath = Path.GetFullPath(path!); 
             return true; 
         }
+        
+        #if DEBUG
+            
         catch (Exception ex) { 
-            #if DEBUG
-                Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(TryGetFullPath)}(\"{path}\")");
-                Console.WriteLine($"[DEBUG]: Error: {ex}");
-            #endif
+            Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(TryGetFullPath)}(\"{path}\")");
+            Console.WriteLine($"[DEBUG]: Error: {ex}");
             return false;
         }
+        
+        #else 
+
+        catch { return false; }
+
+        #endif
+            
     }
 
     # endregion
@@ -1678,13 +1701,20 @@ public static partial class Library
 
             return TryDecode(layout.Value, buffer, out result) ? 0 : -1;
         }
+        
+        #if DEBUG
+
         catch (Exception ex) {
-            #if DEBUG
-                Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(LStatManaged)}(\"{path}\")");
-                Console.WriteLine($"[DEBUG]: Error: {ex}");
-            #endif
+            Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(LStatManaged)}(\"{path}\")");
+            Console.WriteLine($"[DEBUG]: Error: {ex}");
             return -1;
         }
+
+        # else 
+        catch { return -1; }
+
+        #endif
+        
     }
 
     /// <summary> Decodes a buffer after a successful native call, on Linux the kernel must have returned every field SafePath needs. </summary>

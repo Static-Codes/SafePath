@@ -246,16 +246,28 @@ public static partial class Library
                 handle
             );
         }
+
+        #if DEBUG
+        
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            #if DEBUG
-                Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(ValidatePathHandle)}(\"{path}\")");
-                Console.WriteLine($"[DEBUG]: Error: {ex}");
-            #endif
-
+            Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(ValidatePathHandle)}(\"{path}\")");
+            Console.WriteLine($"[DEBUG]: Error: {ex}");
+        
             handle?.Dispose();
             return FailedValidationResult(requested, identified, fullPath, $"the file could not be opened ({ex.GetType().Name})");
         }
+
+        #else 
+
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            handle?.Dispose();
+            return FailedValidationResult(requested, identified, fullPath, $"the file could not be opened ({ex.GetType().Name})");
+        }
+
+        #endif
+
 
         finally
         {
@@ -821,15 +833,22 @@ public static partial class Library
         
         }
 
+
+        #if DEBUG
         catch (Exception ex)
         {
-            #if DEBUG
-                Console.WriteLine($"[DEBUG]: An exception occured on a call to {nativeCall}");
-                Console.WriteLine($"[DEBUG]: Error: {ex}");
-            #endif
+            Console.WriteLine($"[DEBUG]: An exception occured on a call to {nativeCall}");
+            Console.WriteLine($"[DEBUG]: Error: {ex}");
             
             return -1;
         }
+
+        #else
+
+        catch { return -1; }
+
+        #endif
+            
 
         finally
         {
@@ -982,14 +1001,21 @@ public static partial class Library
 
             return length == 0 || length > buffer.Length ? null : SanitizeFinalPathWindows(new string(buffer, 0, (int)length));
         }
+        
+        #if DEBUG
+        
         catch (Exception ex)
         {
-            #if DEBUG
-                Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(TryGetSafeFileHandleFinalPathWindows)}");
-                Console.WriteLine($"[DEBUG]: Error: {ex}");
-            #endif
+            Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(TryGetSafeFileHandleFinalPathWindows)}");
+            Console.WriteLine($"[DEBUG]: Error: {ex}");
             return null;
         }
+        
+        #else
+        
+        catch { return null; }
+        
+        #endif
     }
 
     /// <summary>
@@ -1087,14 +1113,21 @@ public static partial class Library
         try {
             length = GetWindowsLongPathLength(sanitizedPath, ref buffer);
         }
+
+        #if DEBUG
+        
         catch (Exception ex)
         {
-            #if DEBUG
             Console.WriteLine($"[DEBUG]: An exception occurred on a call to {nameof(TryGetFullWindowsPath)}(\"{path}\")");
             Console.WriteLine($"[DEBUG]: Error: {ex}");
-            #endif
             return null;
         }
+
+        # else 
+        catch { return null; }
+
+        #endif
+            
 
         if (length == 0 || (!ignoreStandardMaxPathLimit && length > 260))
         {
