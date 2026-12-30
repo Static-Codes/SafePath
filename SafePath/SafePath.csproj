@@ -9,6 +9,10 @@
     <IsPackable>true</IsPackable>
     <PackageVersion>1.0.0.0</PackageVersion>
     <GenerateDocumentationFile>True</GenerateDocumentationFile>
+
+    <!-- SafePath checks all paths using Ordinal or OrdinalIgnoreCase -->
+    <!-- This eliminates the requirement for the ~28MB libicu dependency on Linux distros. --> 
+    <InvariantGlobalization>true</InvariantGlobalization> 
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
