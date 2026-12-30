@@ -109,6 +109,6 @@ using var stream = new FileStream(opened.Handle, FileAccess.Read);
 <tr><td><strong>IsPipe</strong></td><td><p>Checks if the path represents a named pipe (fifo).</p></td></tr>
 <tr><td><strong>IsSymlink</strong></td><td><p>Checks if the path represents a symbolic link.</p></td></tr>
 <tr><td><strong>IsSocket</strong></td><td><p>Checks if the path represents a Unix socket.</p></td></tr>
-<tr><td><strong>IsReserved</strong></td><td><p>Checks if the path is reserved by one of the 4 supported OS.</p></td></tr>
+<tr><td><strong>IsReserved</strong></td><td><p>Checks if the path is reserved by the current OS.</p></td></tr>
 </tbody>
 </table>
