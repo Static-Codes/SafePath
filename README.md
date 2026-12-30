@@ -1,6 +1,6 @@
 A lightweight lib for path classification and validation in .NET 10.
 
-Coming in at only 40.4 kilobytes when compiled, it's small but powerful. 
+Coming in at only 64 kilobytes when compiled, it's small but powerful! 
 
 ## Supported Platforms
 | Platform                                                                      | Architecture(s) |
