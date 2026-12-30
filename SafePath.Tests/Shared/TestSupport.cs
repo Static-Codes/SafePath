@@ -49,6 +49,9 @@ public enum TestPlatform
     /// <summary> FreeBSD 12+. [ARM64/X64] </summary>
     FreeBSD = 1 << 3,
     
+    /// <summary> A Linux distro running under the Windows Subsystem for Linux. Tests marked <see cref="Linux"/> also run there. </summary>
+    WSL = 1 << 4,
+    
     /// <summary> All supported test platforms </summary>
     All = Windows | MacOS | Linux | FreeBSD
 }
@@ -59,7 +62,7 @@ public enum TestPlatform
 /// <c>[PlatformFact(TestPlatform.X)]</c> will act as a <c>[SkippableFact]</c> if a decorated test doesn't support the current host at runtime.<br/>
 /// <c>[PlatformFact(TestPlatform.X | TestPlatform.Y)]</c> is also supported. 
 /// </remarks>
-[XunitTestCaseDiscoverer("SafePath.Tests.PlatformFactDiscoverer", "SafePath.Tests")]
+[XunitTestCaseDiscoverer("SafePath.Tests.Shared.PlatformFactDiscoverer", "SafePath.Tests")]
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class PlatformFactAttribute(TestPlatform platform) : FactAttribute
 {
@@ -185,6 +188,7 @@ public sealed class PlatformFactDiscoverer(IMessageSink messageSink) : IXunitTes
         }
         
         return (platform.HasFlag(TestPlatform.Linux) && OperatingSystem.IsLinux())
+            || (platform.HasFlag(TestPlatform.WSL) && Library.IsWsl)
             || (platform.HasFlag(TestPlatform.MacOS) && OperatingSystem.IsMacOS())
             || (platform.HasFlag(TestPlatform.FreeBSD) && OperatingSystem.IsFreeBSD())
             || (platform.HasFlag(TestPlatform.Windows) && OperatingSystem.IsWindows());
