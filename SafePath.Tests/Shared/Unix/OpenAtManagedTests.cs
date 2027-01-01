@@ -14,7 +14,9 @@ namespace SafePath.Tests.Shared.Unix;
 /// Because Linux x64 CI never takes that branch, H-01 (the O_DIRECTORY architecture
 /// guard) survived every run in test-results/.
 /// </summary>
-[Collection("ProcessWideState")]
+/// 
+[Collection(nameof(DisableParallelizationDefinition))]
+// [Collection("ProcessWideState")]
 public sealed class TraversalWalkerTests
 {
     /// <summary>
@@ -191,7 +193,7 @@ public sealed class TraversalWalkerTests
 
         var expected = OpenAtManagedByWalking(Path.Combine(link, "target.txt"), FileAccess.Read, out var handle);
 
-        Assert.True(expected == ENOTDIR || NativeError.IsRefusedSymlink(expected), $"errno {expected}");
+        Assert.True(expected == ENOTDIR || IsRefusedSymlink(expected), $"errno {expected}");
         Assert.Null(handle);
     }
 
@@ -207,7 +209,7 @@ public sealed class TraversalWalkerTests
 
         var expected = OpenAtManagedByWalking(link!, FileAccess.Read, out var handle);
 
-        Assert.True(NativeError.IsRefusedSymlink(expected), $"errno {expected}");
+        Assert.True(IsRefusedSymlink(expected), $"errno {expected}");
         Assert.Null(handle);
     }
 
