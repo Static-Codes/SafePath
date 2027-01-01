@@ -235,7 +235,15 @@ fi
 
 [ -n "$FILTER" ] && echo "Test filter: $FILTER"
 
-SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=10)
+SSH_OPTS=(
+  -o BatchMode=yes
+  -o ConnectTimeout=15
+  -o ServerAliveInterval=30
+  -o ServerAliveCountMax=10
+  -o ControlMaster=no
+  -o ControlPath=none
+)
+
 SUMMARY=()
 failed=0
 

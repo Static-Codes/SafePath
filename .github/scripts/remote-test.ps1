@@ -54,7 +54,7 @@ if (Test-Path (Join-Path $repos 'SafePath')) {
 
 $zip = Join-Path $repos 'SafePath.zip'
 if ($Transfer -eq 'pull') {
-    scp -q -o BatchMode=yes -o ConnectTimeout=15 "${HostUser}@${HostIp}:${ZipPath}" $zip
+    scp -q -o BatchMode=yes -o ConnectTimeout=15 -o ControlMaster=no -o ControlPath=none "${HostUser}@${HostIp}:${ZipPath}" $zip
     if ($LASTEXITCODE -ne 0) {
         Write-Output "ERROR: scp from the host failed. This machine needs key-based ssh access to the host (or use transfer=push)."
         exit 10
