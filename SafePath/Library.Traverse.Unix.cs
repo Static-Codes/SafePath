@@ -21,6 +21,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
+using static SafePath.NativeError;
 
 namespace SafePath;
 
@@ -32,70 +33,7 @@ namespace SafePath;
 ///
 public static partial class Library
 {
-    /// <summary> Invalid argument. (Errno: 22) </summary>
-    /// <remarks>References: <br/>
-    /// <list type="bullet">
-    ///    <item><b>macOS 12+</b>: https://github.com/apple/darwin-xnu/blob/2ff845c2e033bd0ff64b5b6aa6063a1f8f65aa32/bsd/sys/errno.h#L114</item>
-    ///    <item><b>FreeBSD 12+</b>: https://cgit.freebsd.org/src/tree/sys/sys/errno.h#n72</item>
-    /// <b>Linux (glibc)</b>:
-    /// <list type="bullet">
-    ///     <item>X64: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/bits/fcntl-linux.h.html#_M/__O_PATH</item>
-    ///     <item>ARM64: https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/fcntl.h#L88</item>
-    /// </list>
-    /// <b>Linux (musl)</b>:
-    /// <list type="bullet">
-    ///     <item>X64: https://github.com/ifduyue/musl/blob/master/arch/generic/bits/fcntl.h#L18</item>
-    ///     <item>ARM64: https://github.com/ifduyue/musl/blob/master/arch/aarch64/bits/fcntl.h#L18</item>
-    /// </list>
-    /// </list>
-    /// </remarks> 
-    internal const int EINVAL = 0x16;
-
-    /// <summary> Function not implemented (Errno: 38) </summary>
-    /// <remarks>References: <br/>
-    /// <list type="bullet">
-    /// <item><b>macOS 12+</b>: (Errno: 78)<br/> https://github.com/apple/darwin-xnu/blob/main/bsd/sys/errno.h#L211</item>
-    /// <item><b>FreeBSD 12+</b>: (Errno: 78)<br/> https://cgit.freebsd.org/src/tree/sys/sys/errno.h#n154</item>
-    /// <b>Linux (glibc)</b>: (Errno: 38)<br/> 
-    /// <list type="bullet">
-    ///     <item>X64: https://codebrowser.dev/glibc/include/asm-generic/errno.h.html#_M/ENOSYS</item>
-    ///     <item>ARM64: https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/errno.h#L18</item>
-    /// </list>
-    /// <b>Linux (musl)</b>: (Errno: 38)<br/> 
-    /// <list type="bullet">
-    ///     <item>X64/ARM64: https://github.com/ifduyue/musl/blob/master/arch/generic/bits/errno.h#L38</item>
-    /// </list>
-    /// </list>
-    /// </remarks>
-    internal static int ENOSYS => 
-        OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD() ? 0x4E :
-        !OperatingSystem.IsLinux() ? throw new PlatformNotSupportedException("ENOSYS is only defined on Unix-like and Linux machines") :
-        0x26;
     
-    /// <summary>
-    /// Too many symbolic links were encountered in resolving path. <br/> 
-    /// OR <br/>
-    /// path was a symbolic link, and flags specified <see cref="O_NOFOLLOW"/> but not <see cref="O_PATH"/>.
-    /// </summary>
-    /// /// <remarks>References: <br/>
-    /// <list type="bullet">
-    /// <item><b>macOS 12+</b>: (Errno: 62)<br/> https://github.com/apple/darwin-xnu/blob/main/bsd/sys/errno.h#L211</item>
-    /// <item><b>FreeBSD 12+</b>: (Errno: 62)<br/> https://cgit.freebsd.org/src/tree/sys/sys/errno.h#n126</item>
-    /// <b>Linux (glibc)</b>: (Errno: 40)<br/> 
-    /// <list type="bullet">
-    ///     <item>X64: https://codebrowser.dev/glibc/include/asm-generic/errno.h.html#_M/ELOOP</item>
-    ///     <item>ARM64: https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/errno.h#L21</item>
-    /// </list>
-    /// <b>Linux (musl)</b>: (Errno: 40)<br/> 
-    /// <list type="bullet">
-    ///     <item>X64/ARM64: https://github.com/ifduyue/musl/blob/master/arch/generic/bits/errno.h#L40</item>
-    /// </list>
-    /// </list>
-    /// </remarks>
-    internal static int ELOOP => 
-        OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD() ? 0x3E :
-        !OperatingSystem.IsLinux() ? throw new PlatformNotSupportedException("ELOOP is only defined on FreeBSD, macOS and Linux machines.") :
-        0x28;
 
     /// <summary> 
     /// Obtains a file descriptor without opening the associated file.
@@ -151,7 +89,7 @@ public static partial class Library
     /// </summary>
     /// <returns>If no exception is thrown, the appropriate <c>O_DIRECTORY</c> constant is returned. </returns>
     /// <exception cref="PlatformNotSupportedException"></exception>
-    private static int ThrowIfNotLinuxOrGetLinuxDirectoryFlag()
+    internal static int ThrowIfNotLinuxOrGetLinuxDirectoryFlag()
     {
         if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64)) {
             throw new PlatformNotSupportedException("O_DIRECTORY is only defined on FreeBSD, macOS and Linux machines.");

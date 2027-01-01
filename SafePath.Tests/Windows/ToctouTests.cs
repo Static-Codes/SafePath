@@ -25,17 +25,16 @@ public sealed partial class WindowsToctouTests
         using var scratch = new ScratchSpace();
         var file = scratch.CreateFile("target.txt", "original");
 
-        using var result = ValidatePathHandle(file!, ValidationFlags.IsFile,
+        using var result = ValidatePathHandleCore(file!, ValidationFlags.IsFile,
             beforeOpen: path =>
             {
                 File.Move(path, path + ".moved");
                 File.WriteAllText(path, "replacement");
-                return true;
             });
 
         Assert.Null(result.Handle);
         Assert.False(result.Validation.IsValid);
-        Assert.Contains("path had changed", result.Validation.FailureReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(FailureReasons.ChangedAtOpen, result.Validation.FailureReason);
     }
 
     /// <summary>
@@ -49,16 +48,15 @@ public sealed partial class WindowsToctouTests
         var original = scratch.CreateFile("target.txt", "original");
         var other    = scratch.CreateFile("other.txt",  "attacker");
 
-        using var result = ValidatePathHandle(original!, ValidationFlags.IsFile,
+        using var result = ValidatePathHandleCore(original!, ValidationFlags.IsFile,
             beforeOpen: path =>
             {
                 File.Move(path, path + ".moved");
                 Assert.True(CreateHardLinkW(path, other!, null));
-                return true;
             });
 
         Assert.Null(result.Handle);
-        Assert.Contains("path had changed", result.Validation.FailureReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(FailureReasons.ChangedAtOpen, result.Validation.FailureReason);
     }
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateHardLinkW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
@@ -80,7 +78,7 @@ public sealed partial class WindowsToctouTests
         File.WriteAllText(file, "legit");
         File.WriteAllText(Path.Combine(attacker, "target.txt"), "decoy");
 
-        using var result = ValidatePathHandle(file, ValidationFlags.IsFile,
+        using var result = ValidatePathHandleCore(file, ValidationFlags.IsFile,
             beforeOpen: path =>
             {
                 var p = Path.GetDirectoryName(path)!;
@@ -96,12 +94,11 @@ public sealed partial class WindowsToctouTests
                 using var proc = System.Diagnostics.Process.Start(psi)!;
                 proc.WaitForExit();
                 Assert.Equal(0, proc.ExitCode);
-                return true;
             });
 
         Assert.Null(result.Handle);
         Assert.False(result.Validation.IsValid);
-        Assert.Contains("path had changed", result.Validation.FailureReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(FailureReasons.ChangedAtOpen, result.Validation.FailureReason);
     }
 
     /// <summary>

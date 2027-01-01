@@ -1,8 +1,8 @@
-using SafePath.Tests.Shared;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Xunit;
 using static SafePath.Library;
+using static SafePath.NativeError;
 
 namespace SafePath.Tests.Shared.Unix;
 
@@ -54,23 +54,16 @@ public sealed class TraversalWalkerTests
     [UnsupportedOSPlatform("windows")]
     public void DirectoryOpenFlags_Matches_The_Documented_Composition()
     {
-        var O_PATH_FLAG_VALUE = OperatingSystem.IsLinux() ? O_PATH : O_RDONLY;
+        var O_PATH_FLAG_VALUE = OperatingSystem.IsLinux() ? O_PATH : OperatingSystem.IsFreeBSD() ? O_SEARCH : O_RDONLY;
 
         Assert.Equal(O_PATH_FLAG_VALUE | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, DirectoryOpenFlags);
     }
 
+    /// <summary>[Pin] The one flag that differs between Linux architectures, checked for both from any host.</summary>
     [Theory]
-    [InlineData(Architecture.X64,    0x10000)] // supported
-    [InlineData(Architecture.Arm64,  0x4000)]  // supported
-    [InlineData(Architecture.Arm,    0x10000)] // unsupported
-    [InlineData(Architecture.Wasm,   0x10000)] // unsupported
-    public void O_DIRECTORY_Guard_Semantics(Architecture arch, int expected)
-    {
-        static bool Unsupported(Architecture a) => a is not (Architecture.X64 or Architecture.Arm64);
-
-        Assert.Equal(Unsupported(arch), arch is Architecture.Arm or Architecture.Wasm);
-        _ = expected; // composition table, asserted by DirectoryOpenFlags_Matches_The_Documented_Composition
-    }
+    [InlineData(Architecture.X64,   0x10000)]
+    [InlineData(Architecture.Arm64, 0x4000)]
+    public void O_DIRECTORY_Matches_The_Kernel_Headers(Architecture arch, int expected) => Assert.Equal(expected, GetOpenDirectoryFlagLinux(arch));
 
     /// <summary>[Pin] A regular file opens and the handle reads the expected bytes.</summary>
     [PlatformFact(TestPlatform.Linux | TestPlatform.MacOS | TestPlatform.FreeBSD)]
@@ -181,7 +174,8 @@ public sealed class TraversalWalkerTests
     /// <summary>
     /// [Pin] A symlinked ANCESTOR is refused during the per-segment openat walk.
     /// Linux: O_PATH|O_NOFOLLOW opens the symlink inode; O_DIRECTORY rejects it => ENOTDIR.
-    /// macOS/FreeBSD: O_RDONLY|O_NOFOLLOW on a symlink => ELOOP.
+    /// macOS: O_RDONLY|O_NOFOLLOW on a symlink => ELOOP.
+    /// FreeBSD: O_SEARCH|O_NOFOLLOW on a symlink => EMLINK.
     /// </summary>
     [PlatformFact(TestPlatform.Linux | TestPlatform.MacOS | TestPlatform.FreeBSD)]
     [UnsupportedOSPlatform("windows")]
@@ -197,14 +191,14 @@ public sealed class TraversalWalkerTests
 
         var expected = OpenAtManagedByWalking(Path.Combine(link, "target.txt"), FileAccess.Read, out var handle);
 
-        Assert.True(expected == ENOTDIR || expected == ELOOP);
+        Assert.True(expected == ENOTDIR || NativeError.IsRefusedSymlink(expected), $"errno {expected}");
         Assert.Null(handle);
     }
 
-    /// <summary>[Pin] A symlink in the FINAL segment is refused by O_NOFOLLOW (ELOOP).</summary>
+    /// <summary>[Pin] A symlink in the FINAL segment is refused by O_NOFOLLOW (ELOOP, or EMLINK on FreeBSD).</summary>
     [PlatformFact(TestPlatform.Linux | TestPlatform.MacOS | TestPlatform.FreeBSD)]
     [UnsupportedOSPlatform("windows")]
-    public void OpenAtManagedByWalking_Final_Symlink_Returns_ELOOP()
+    public void OpenAtManagedByWalking_Final_Symlink_Is_Refused()
     {
         using var scratch = new ScratchSpace();
         var target = scratch.CreateFile("target.txt");
@@ -213,7 +207,7 @@ public sealed class TraversalWalkerTests
 
         var expected = OpenAtManagedByWalking(link!, FileAccess.Read, out var handle);
 
-        Assert.Equal(ELOOP, expected);
+        Assert.True(NativeError.IsRefusedSymlink(expected), $"errno {expected}");
         Assert.Null(handle);
     }
 
@@ -294,6 +288,25 @@ public sealed class TraversalWalkerTests
         }
     }
 
+    /// <summary>[Guard] A parent that can be searched but not listed must not stop a file below it from opening.</summary>
+    [PlatformFact(TestPlatform.Linux | TestPlatform.FreeBSD)]
+    [UnsupportedOSPlatform("windows")]
+    public void OpenAtManagedByWalking_Needs_Only_Search_Permission_On_Parents()
+    {
+        using var scratch = new ScratchSpace();
+        var parent = Directory.CreateDirectory(Path.Combine(scratch.RootDirectory, "search-only")).FullName;
+        var file = Path.Combine(parent, "file.txt");
+        File.WriteAllText(file, "x");
+        File.SetUnixFileMode(parent, UnixFileMode.UserExecute);
+
+        try
+        {
+            Assert.Equal(0, OpenAtManagedByWalking(file, FileAccess.Read, out var handle));
+            handle!.Dispose();
+        }
+        finally { File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+    }
+
     /// <summary>
     /// [Pin] No fd leak: the walker opens one descriptor per segment plus the final one,
     /// and the finally block must release every ancestor. Run enough iterations to exceed
@@ -308,6 +321,8 @@ public sealed class TraversalWalkerTests
         var file = scratch.CreateFile("leak.txt", "x");
 
         var before = OpenFds();
+        Skip.If(before is null, "this host has no usable /dev/fd.");
+
         for (int i = 0; i < 300; i++)
         {
             var rc = OpenAtManagedByWalking(file!, FileAccess.Read, out var handle);
@@ -316,13 +331,22 @@ public sealed class TraversalWalkerTests
         }
 
         var after = OpenFds();
-        Assert.True(Math.Abs(after - before) <= 2, $"descriptor count moved from {before} to {after}.");
+        Assert.True(Math.Abs(after!.Value - before!.Value) <= 2, $"descriptor count moved from {before} to {after}.");
     }
 
     [UnsupportedOSPlatform("windows")]
-    private static int OpenFds()
+    private static int? OpenFds()
     {
-        try { return Directory.GetDirectories("/proc/self/fd").Length; }
-        catch (Exception) { return -1; }   // macOS/FreeBSD: not asserted, only Linux has /proc
+        var directory = OperatingSystem.IsLinux() ? "/proc/self/fd" : "/dev/fd";
+
+        try
+        {
+            var count = Directory.GetFileSystemEntries(directory).Length;
+
+            // Without fdescfs, FreeBSD only ever lists 0, 1 and 2.
+            using var probe = File.OpenHandle(Environment.ProcessPath!);
+            return Directory.GetFileSystemEntries(directory).Length > count ? count : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 }

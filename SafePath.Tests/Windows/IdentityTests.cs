@@ -18,7 +18,7 @@ namespace SafePath.Tests.Windows;
 /// (add it to the record and populate it in TryGetHandleInfoWindows).
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class WindowsIdentityTestsGetFileInformationByHandleExNativeWindows
+public sealed class IdentityTests
 {
     /// <summary>[Guard] Dev and Ino must be distinct fields, not the same 128-bit value twice.</summary>
     [PlatformFact(TestPlatform.Windows)]
@@ -143,7 +143,7 @@ public sealed class WindowsIdentityTestsGetFileInformationByHandleExNativeWindow
         using var result = ValidatePathHandle(file, ValidationFlags.IsFile);
 
         Assert.Null(result.Handle);
-        Assert.DoesNotContain("path had changed", result.Validation.FailureReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(FailureReasons.NoFileId, result.Validation.FailureReason);
     }
 
     /// <summary>

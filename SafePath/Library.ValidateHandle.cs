@@ -23,6 +23,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using static SafePath.Library.OpenAt2Native;
+using static SafePath.NativeError;
 
 namespace SafePath;
 
@@ -102,19 +103,7 @@ public static partial class Library
         catch (UnauthorizedAccessException) { return false; }
     }
 
-    /// <summary>
-    /// This function is assigned to <c>beforeOpen</c> if <see cref="ValidatePathHandle"/> is called without <c>beforeOpen</c> defined. 
-    /// </summary>
-    /// <param name="path">The path to re-validate before it's handle is opened.</param>
-    /// <returns></returns>
-    /// <exception cref="InvalidOperationException"></exception>
-    private static bool BeforeOpen(string path)
-    {
-        var flags = ValidationFlags.IsFile;
-        var result = Validate(path, flags);
-
-        return !result.Identified.HasFlag(ValidationFlags.IsPipe);
-    }
+    #pragma warning disable CS0419 // Ambiguous reference in cref attribute
 
     /// <summary> Represents the result of a call to <see cref="ValidatePathHandle"/> </summary>
     /// <remarks> 
@@ -134,11 +123,35 @@ public static partial class Library
         public void Dispose() { Handle?.Dispose(); }
     }
 
+    #pragma warning restore CS0419 // Ambiguous reference in cref attribute
+
     /// <summary> Classifies the provided <paramref name="path"/>, attempts to open it, then verifies its handle is correct. </summary>
     /// <remarks>
     /// The result from <see cref="Validate"/> is a past representation, so its entirely possible that the contents were modified before it is re-opened. <br/><br/>
-    /// This function is a security-focused extension to <see cref="Validate"/>. 
-    /// It intends to provide irrefutable proof that the provided path, <b>was</b> and still <b>is</b> classified the same as declared by <see cref="Validate"/>. <br/><br/>
+    /// This function is a security-focused extension to <see cref="Validate"/>. <br/><br/>
+    /// 
+    /// <b>Platform Independent Notes</b>: <br/><br/>
+    /// 
+    /// <list type="bullet">
+    /// <item>
+    /// It proves that the returned <see cref="ValidatedHandleResult.Handle"/> is the regular file that is not the target of a symlink.
+    /// </item>
+    /// 
+    /// <item> This doesn't prevent the file from having its contents modified. </item>
+    /// 
+    /// <item> A hard-link being created in place of path, will not be rejected; caller bewarned. </item>
+    /// 
+    /// <item> A path that cannot be opened is <b>not</b> an exception. <br/> </item>
+    /// 
+    /// <item>
+    /// In such a case, <see cref="ValidatedHandleResult.Handle"/> is null and <see cref="ValidatedHandleResult.Validation"/> 
+    /// will hold a <see cref="PathValidationResult.FailureReason"/> string. <br/>
+    /// </item>
+    /// 
+    /// <item>
+    /// Exceptions are only thrown for invalid arguments.
+    /// </item>
+    /// </list> <br/> <br/>
     /// 
     /// <b>Unix-Like:</b> <br/>
     /// Split into two categories:
@@ -172,39 +185,116 @@ public static partial class Library
     /// <param name="rejectSubAndSuperscriptChars">
     /// Whether or not subscript and superscript chars should be rejected outright, with no exceptions; defaults to <c>false</c>.
     /// </param>
-    /// <param name="beforeOpen">An action that is to be invoked before opening the validated handle. </param>
-    /// <returns>A <see cref="ValidatedHandleResult"/>, whose handle is only set if every check passed.</returns>
-    /// <exception cref="ArgumentException"></exception>
+    /// <returns>A <see cref="ValidatedHandleResult"/>, whose handle is only set if every check has passed.</returns>
+    /// <exception cref="ArgumentException"/>
+    /// <exception cref="InvalidCastException"/>
+    /// <exception cref="PathTooLongException"/>
     public static ValidatedHandleResult ValidatePathHandle(
         string path, 
         ValidationFlags requested, 
         FileAccess access = FileAccess.Read, 
+        bool rejectSubAndSuperscriptChars = false
+    ) => ValidatePathHandleCore(path, requested, access, rejectSubAndSuperscriptChars);
+
+    /// <summary> 
+    /// Opens the file using <c>FullPath</c> from <paramref name="validated"/>. <br/>
+    /// If the file at <c>FullPath</c> was swapped, execution is haulted, and the <see cref="ValidatedHandleResult.Handle"/> will be null.
+    /// </summary>
+    /// 
+    /// <remarks>
+    /// This override takes a <see cref="PathValidationResult"/> which is returned by <see cref="Validate"/>. <br/> <br/>
+    /// 
+    /// The following usage example will catch a swapped path: <br/>
+    /// <code>
+    /// var validatedPath = Validate(path, ValidationFlags.IsFile | ValidationFlags.IsNotReserved);
+    /// using ValidatedHandleResult validatedResult = ValidatePathHandle(validatedPath);
+    /// </code> <br/>
+    /// 
+    /// </remarks>
+    /// <param name="validated">The <see cref="PathValidationResult"/> from an earlier call to <see cref="Validate"/>.</param>
+    /// <param name="access">The access requested on the handle, if not provided, defaults to read.</param>
+    /// <returns>A <see cref="ValidatedHandleResult"/>, whose <c>Handle</c> is only set if every check passed.</returns>
+    /// <exception cref="ArgumentException"/>
+    public static ValidatedHandleResult ValidatePathHandle(PathValidationResult validated, FileAccess access = FileAccess.Read)
+    {
+        ArgumentNullException.ThrowIfNull(validated);
+        ThrowIfAccessIsInvalid(access);
+
+        if (!validated.IsValid) { return new ValidatedHandleResult(validated, Handle: null); }
+
+        // Handling edge cases where a PathIdentity could not be determined for a given path.
+        if (validated.FullPath is null || validated.Identity.FullPath != validated.FullPath) {
+            return FailedValidationResult(
+                validated.Requested, 
+                validated.Identified, 
+                validated.FullPath, 
+                FailureReasons.NoIdentity
+            );
+        }
+
+        return ValidatePathHandleCore(
+            validated.FullPath, 
+            validated.Requested, 
+            access, 
+            previousIdentity: validated.Identity
+        );
+    }
+
+    # pragma warning disable CS0419
+    /// <summary> The logic shared by both overloads of <see cref="ValidatePathHandle"/>. </summary>
+    /// <param name="path">The path to use for determination, and to open.</param>
+    /// <param name="requested">The desired <c>ValidationFlags</c> to compare against the provided path.</param>
+    /// <param name="access">The <see cref="FileAccess"/> requested on the opened <see cref="SafeFileHandle"/>.</param>
+    /// <param name="rejectSubAndSuperscriptChars">Whether or not subscript and superscript chars should be rejected outright.</param>
+    /// <param name="previousIdentity">The <see cref="PathIdentity"/> returned by an earlier call to <see cref="Validate"/>, if there was one.</param>
+    /// <param name="beforeOpen">
+    /// An <see cref="Action"/> that runs between classification and opening. <br/> 
+    /// This is used in Xunit tests to prevent regressions in hardening support.
+    /// </param>
+    internal static ValidatedHandleResult ValidatePathHandleCore(
+        string path, 
+        ValidationFlags requested, 
+        FileAccess access = FileAccess.Read, 
         bool rejectSubAndSuperscriptChars = false,
-        Func<string, bool>? beforeOpen = null
+        PathIdentity? previousIdentity = null,
+        Action<string>? beforeOpen = null
     )
     {
+        ThrowIfAccessIsInvalid(access);
         RunPreValidationChecks(path, requested, rejectSubAndSuperscriptChars);
 
         TryGetFullPath(path, out string? fullPath);
 
-        var identified = Identify(path, fullPath, out var identity);
-        var failureReason = identity.FailureReason ?? Evaluate(requested, identified);
+        // File systems on Linux only reserve an Inode value while the associated path exists.
+        // Once the file at a given path is moved, the Inode value is often immediately reassigned to the next file created in the file system.
+        
+        // To properly account for this:
+        // The handle is preserved (pinned) prior to classification, and is held until all comparison operations have completed.
 
-        if (failureReason is not null) { 
-            return FailedValidationResult(requested, identified, fullPath, failureReason); 
+        // This eliminates the risk of a TOCTOU race condition on Linux machines.
+
+        var pinError = 0;
+
+        // Only pinning on Linux.
+        using var pinnedHandle = OperatingSystem.IsLinux() && fullPath is not null ? 
+            PreservePathInode(fullPath!, out pinError) : 
+            null;
+        
+        var identified = Identify(path, fullPath, out var identity);
+
+        var reason = identity.FailureReason ?? Evaluate(requested, identified);
+
+        if (reason is not null) { 
+            return FailedValidationResult(requested, identified, fullPath, reason); 
         }
         
         if (fullPath is null) { 
-            return FailedValidationResult(
-                requested, 
-                identified, 
-                fullPath: null, 
-                reason: "Failed to resolve the provided path to an absolute path on the disk."
-            ); 
+            return FailedValidationResult(requested, identified, fullPath: null, FailureReasons.Unresolvable); 
         }
         
-        if (!identity.Exists) { return FailedValidationResult(requested, identified, fullPath, "the path does not exist"); }
-
+        if (!identity.Exists) { 
+            return FailedValidationResult(requested, identified, fullPath, FailureReasons.DoesNotExist); 
+        }
 
         if (identity.IsSymlink || identity.FileType != UnixFileType.RegularFile)
         {
@@ -213,10 +303,32 @@ public static partial class Library
                     ? $"a symlinked parent ({identity.SymlinkParent})"
                     : "a symlink")
                 : identity.FileType.ToString();
-            return FailedValidationResult(requested, identified, fullPath, $"only regular files can be opened, found {found}");
+
+            var failureReason = $"only regular files can be opened, found {found}";
+                
+            return FailedValidationResult(requested, identified, fullPath, failureReason);
         }
 
-        beforeOpen ??= BeforeOpen;
+        if (previousIdentity is { } previous && !IsSameFile(previous, identity)) {
+            return FailedValidationResult(requested, identified, fullPath, FailureReasons.ChangedSinceValidated);
+        }
+
+        if (pinError != 0) { 
+            return FailedValidationResult(requested, identified, fullPath, FailureReasons.FromErrno(pinError)); 
+        }
+
+        if (OperatingSystem.IsLinux() && !PinMatches(pinnedHandle, identity)) {
+            return FailedValidationResult(requested, identified, fullPath, FailureReasons.ChangedSinceValidated);
+        }
+
+        // For certain file systems, such as FAT32, Windows provides no Volume Serial Number or Inode.
+        // In such cases, the file's handle cannot be validated.
+        if (OperatingSystem.IsWindows() && (identity.Ino == 0 || identity.Dev == 0)) {
+            return FailedValidationResult(requested, identified, fullPath, FailureReasons.NoFileId);
+        }
+
+        // Invoking an Xunit test action, if provided.
+        beforeOpen?.Invoke(fullPath);
 
         SafeFileHandle? handle = null;
 
@@ -224,10 +336,6 @@ public static partial class Library
 
         try
         {
-            if (!beforeOpen(fullPath)) {
-                return FailedValidationResult(requested, identified, fullPath, "rejected by beforeOpen");
-            }
-
             var assignmentResult = AssignHandle(fullPath, requested, identified, out handle, access);
             
             if (assignmentResult is not null) { return assignmentResult; }
@@ -235,21 +343,35 @@ public static partial class Library
             if (!SafeFileHandleMatchesFullPath(handle, fullPath, identity))
             {
                 handle?.Dispose();
-                var reason = "the path had changed between validation and opening; The handle was safely disposed";
-                return FailedValidationResult(requested, identified, fullPath, reason);
+                return FailedValidationResult(
+                    requested, 
+                    identified, 
+                    fullPath, 
+                    FailureReasons.ChangedAtOpen
+                );
             }
 
             keepHandle = true;
 
-            return new ValidatedHandleResult(
-                new PathValidationResult(true, requested, identified, fullPath, null), 
-                handle
-            );
+            var validationResult = new PathValidationResult(
+                IsValid: true, 
+                requested, 
+                identified, 
+                fullPath, 
+                FailureReason: null
+            ) { Identity = identity };
+
+            return new ValidatedHandleResult(validationResult, handle);
         }
 
         #if DEBUG
         
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is 
+            IOException or 
+            UnauthorizedAccessException or 
+            PlatformNotSupportedException or 
+            TypeLoadException
+        )
         {
             Console.WriteLine($"[DEBUG]: An exception occured on a call to {nameof(ValidatePathHandle)}(\"{path}\")");
             Console.WriteLine($"[DEBUG]: Error: {ex}");
@@ -260,7 +382,12 @@ public static partial class Library
 
         #else 
 
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is 
+            IOException or 
+            UnauthorizedAccessException or 
+            PlatformNotSupportedException or 
+            TypeLoadException
+        )
         {
             handle?.Dispose();
             return FailedValidationResult(requested, identified, fullPath, $"the file could not be opened ({ex.GetType().Name})");
@@ -276,15 +403,64 @@ public static partial class Library
         }
     }
 
-    /// <summary> Runs the shared pre-validation checks for <see cref="Validate"/> and <see cref="ValidatePathHandle"/>. </summary>
+    /// <summary> 
+    /// Throws an <see cref="ArgumentException"/> if <paramref name="access"/> is not a valid member of <see cref="FileAccess"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException"/>
+    private static void ThrowIfAccessIsInvalid(FileAccess access)
+    {
+        if (access is not (FileAccess.Read or FileAccess.Write or FileAccess.ReadWrite)) {
+            throw new ArgumentException("The requested access must be Read, Write or ReadWrite.");
+        }
+    }
+
+    /// <summary> Whether two <see cref="PathIdentity"/>'s point to the same file entry. </summary>
+    /// <remarks>Checks for the same Device/Inode values and creation times. </remarks>
+    private static bool IsSameFile(PathIdentity first, PathIdentity second) =>
+        first.Exists && second.Exists &&
+        first.Dev == second.Dev && first.Ino == second.Ino && first.CreationTime == second.CreationTime;
+
+    /// <summary> Preserves the Inode associated with <paramref name="fullPath"/> without opening its content. </summary>
+    /// <remarks> This operation does not require any permissions. </remarks>
+    /// <param name="fullPath">The path whose Inode will be preserved, without a symlink to a final target being followed.</param>
+    /// <param name="error">Zero on success, otherwise the error number returned by the kernel.</param>
+    [SupportedOSPlatform("linux")]
+    private static SafeFileHandle? PreservePathInode(string fullPath, out int error)
+    {
+        var flags = O_PATH | O_NOFOLLOW | O_CLOEXEC;
+        var pin = OpenAtNativeUnix(AT_FDCWD, fullPath, flags);
+        error = pin.IsInvalid ? DisposeHandleAndReturnError(pin) : 0;
+
+        return error == 0 ? pin : null;
+    }
+
+    /// <summary> Whether <paramref name="pinnedHandle"/> points to the same file as <see cref="PathIdentity.FullPath"/>. </summary>
+    /// <remarks> Ensures: <br/>
+    /// <list type="bullet">
+    /// <item><paramref name="pinnedHandle"/> is not a null value. </item>
+    /// <item>A call to <see cref="FStatManaged"/> using <paramref name="pinnedHandle"/> returned a zero exit code. </item>
+    /// <item>The outputted <see cref="Stat"/> from <see cref="FStatManaged"/> has matching Device and Inode values. </item>
+    /// </list>
+    /// </remarks>  
+    [SupportedOSPlatform("linux")]
+    private static bool PinMatches(SafeFileHandle? pinnedHandle, PathIdentity identity) =>
+        pinnedHandle is not null &&
+        FStatManaged(pinnedHandle, out var st) == 0 &&
+        st.st_dev == identity.Dev && 
+        st.st_ino == identity.Ino;
+
+    /// <summary> Runs the shared pre-validation checks for <see cref="Validate"/> and <see cref="ValidatePathHandleCore"/>. </summary>
     /// <remarks> An exception is thrown if one of the pre-validation checks are failed. </remarks>
-    /// <param name="path"></param>
-    /// <param name="requested"></param>
-    /// <param name="rejectSubAndSuperscriptChars"></param>
-    /// <exception cref="ArgumentException"></exception>
-    /// <exception cref="InvalidCastException"></exception>
+    /// <param name="path">The path to use for determination</param>
+    /// <param name="requested">The desired <c>ValidationFlags</c> to match against the provided path.</param>
+    /// <param name="rejectSubAndSuperscriptChars">Whether or not subscript characters should be rejected outright, with no exceptions.</param>
+    /// <exception cref="ArgumentException"/>
+    /// <exception cref="InvalidCastException"/>
+    /// <exception cref="PathTooLongException"/>
     internal static void RunPreValidationChecks(string path, ValidationFlags requested, bool rejectSubAndSuperscriptChars)
     {
+        ArgumentNullException.ThrowIfNull(path);
+
         // Null path characters result in truncation during marshalling for lstat(2) / statx(2).
         // Therefore, a path containing a null char is to be rejected.
         if (path.Contains('\0')) { 
@@ -336,13 +512,7 @@ public static partial class Library
             var errorNumber = OpenForAccessWindows(fullPath, access, out handle);
 
             if (errorNumber != 0) {
-                var reason = errorNumber switch
-                {
-                    (int)ERROR_FILE_NOT_FOUND or (int)ERROR_PATH_NOT_FOUND => "the path no longer exists",
-                    ERROR_ACCESS_DENIED => "access was denied",
-                    ERROR_CANT_ACCESS_FILE => "the path had changed between validation and opening; it is now a link or cannot be opened",
-                    _ => $"CreateFileW failed with Windows error {errorNumber}"
-                };
+                var reason = FailureReasons.FromWindowsError(errorNumber);
                 return FailedValidationResult(requested, identified, fullPath, reason);
             }
         } 
@@ -357,12 +527,7 @@ public static partial class Library
             var errorNumber = OpenAtManaged(openPath, flags, out handle);
 
             if (errorNumber != 0) {
-                var reason = errorNumber switch
-                {
-                    ENOENT => "the path no longer exists",
-                    EPERM or EACCES => "access was denied",
-                    _ => $"openat failed with errno {errorNumber}"
-                };
+                var reason = FailureReasons.FromErrno(errorNumber);
                 return FailedValidationResult(requested, identified, fullPath, reason);
             }
         }
@@ -383,7 +548,9 @@ public static partial class Library
 
             // If for some reason openat2(2) is unavailable via syscall on Linux 5.6+ then
             // Library.OpenAtManagedByWalking is used as a runtime safe fallback.
-            if (errorNumber == ENOSYS) {
+            // If openat2(2) is ran in a containerized sandbox it may be blocked with EPERM being returned instead of ENOSYS.
+            // If the file is inaccessible or reserved, OpenAtManagedByWalking will catch such a case.
+            if (errorNumber == ENOSYS || errorNumber == EPERM) {
                 #pragma warning disable CA1416 // Validate platform compatibility
                 
                 errorNumber = OpenAtManagedByWalking(fullPath, access, out handle);
@@ -392,12 +559,7 @@ public static partial class Library
             }
 
             if (errorNumber != 0) {
-                var reason = errorNumber switch
-                {
-                    ENOENT => "the path no longer exists",
-                    EPERM or EACCES => "access was denied",
-                    _ => $"openat failed with errno {errorNumber}"
-                };
+                var reason = FailureReasons.FromErrno(errorNumber);
                 return FailedValidationResult(requested, identified, fullPath, reason);
             }    
         }
@@ -413,12 +575,7 @@ public static partial class Library
             #pragma warning restore CA1416 // Validate platform compatibility
 
             if (errorNumber != 0) {
-                var reason = errorNumber switch
-                {
-                    ENOENT => "the path no longer exists",
-                    EPERM or EACCES => "access was denied",
-                    _ => $"openat failed with errno {errorNumber}"
-                };
+                var reason = FailureReasons.FromErrno(errorNumber);
                 return FailedValidationResult(requested, identified, fullPath, reason);
             }
         }
@@ -457,6 +614,7 @@ public static partial class Library
     /// <item>The managed fstat call exits with a 0 status code. </item>
     /// <item>The returned mode is verifiably <see cref="S_IFREG"/>. </item>
     /// <item>The marshalled stat struct's dev and ino bits match the provided PathIdentity's values. </item>
+    /// <item>On macOS and FreeBSD, the <see cref="PathIdentity.CreationTime"/> time matches too. </item>
     /// </list>otherwise <c>false</c>
     /// </summary>
     /// <remarks>
@@ -470,9 +628,9 @@ public static partial class Library
     /// <item><b>Reference:</b> https://ss64.com/nt/subst.html</item>
     /// </list>
     /// </remarks>
-    /// <param name="handle">The <c>SafeFileHandle</c> that was just opened by <see cref="ValidatePathHandle"/>.</param>
-    /// <param name="fullPath">The absolute path that was opened by <see cref="ValidatePathHandle"/>.</param>
-    /// <param name="identity">The <see cref="PathIdentity"/> resolved before calling <see cref="ValidatePathHandle"/>.</param>
+    /// <param name="handle">The <c>SafeFileHandle</c> that was just opened by <see cref="ValidatePathHandleCore"/>.</param>
+    /// <param name="fullPath">The absolute path that was opened by <see cref="ValidatePathHandleCore"/>.</param>
+    /// <param name="identity">The <see cref="PathIdentity"/> resolved before calling <see cref="ValidatePathHandleCore"/>.</param>
     internal static bool SafeFileHandleMatchesFullPath(SafeFileHandle? handle, string fullPath, PathIdentity identity)
     {
         if (handle is null) { return false; }
@@ -508,11 +666,23 @@ public static partial class Library
         // The managed fstat call exits with a 0 status code.
         // The returned mode is verifiably S_IFREG
         // The marshalled stat struct's dev and ino bits match the provided PathIdentity's values.
+        // The st_birthtime returned from the fstat(2) call matches the one put forth by the created identity.
         return FStatManaged(handle, out var st) == 0
             && ToUnixFileType(st.st_mode) == UnixFileType.RegularFile
             && st.st_dev == identity.Dev
-            && st.st_ino == identity.Ino;
+            && st.st_ino == identity.Ino
+            && CreationTimeMatches(st, identity);
     }
+
+    /// <summary> Determines if the provided <see cref="Stat"/>'s <c>st_birthtime</c> matches <see cref="PathIdentity.CreationTime"/>. </summary>
+    /// <remarks> 
+    /// This function will always return true on Linux machines as <see cref="PreservePathInode(string, out int)"/> handles pinning. <br/>
+    /// Additionally in a containerized/sandboxed environment (such as Docker or Firecracker), opening an overlayfs file will change this creation time.
+    /// </remarks>
+    private static bool CreationTimeMatches(Stat st, PathIdentity identity) =>
+        OperatingSystem.IsLinux() || 
+        identity.CreationTime == 0 || 
+        st.st_birthtime == identity.CreationTime;
 
     /// <summary> The AT_EMPTY_PATH flag instructs statx(2) to use the file's descriptor, this mimicks fstat(2). </summary> 
     /// <remarks> Reference: https://www.man7.org/linux/man-pages/man2/link.2.html#:~:text=AT%5FEMPTY%5FPATH </remarks>
@@ -541,52 +711,6 @@ public static partial class Library
 
 
     # region OpenAtManaged constants and helper functions
-
-        # region Error Constants
-            /// <summary> Insufficient privileges (super user privileges are required). <br/> ERRNO: 1 </summary>
-            /// <remarks> References: <br/>
-            /// <list type="bullet">
-            /// 
-            /// <item> 
-            /// <b>FreeBSD 12+</b>: https://github.com/freebsd/freebsd-src/blob/main/sys/sys/errno.h#L48 </item>
-            /// 
-            /// <item> 
-            /// <b>macOS 12+</b>: https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/errno.h#L90 
-            /// </item>
-            /// 
-            /// <item>
-            /// <b>Linux (glibc 2.28+)</b>: https://github.com/bminor/glibc/tree/master/sysdeps/mach/hurd/bits/errno.h#L226
-            /// </item>
-            /// 
-            /// <item>
-            /// <b>Linux (musl 1.25+)</b>: https://github.com/kraj/musl/blob/kraj/master/arch/generic/bits/errno.h#L1
-            /// </item>
-            /// 
-            /// </list>
-            /// </remarks>
-            internal const int EPERM = 0x01;
-
-            /// <summary> Permission denied. <br/> ERRNO: 13 </summary>
-            /// <remarks>
-            /// <list type="bullet">
-            /// References:
-            /// <item> 
-            /// <b>FreeBSD 12+</b>: https://github.com/freebsd/freebsd-src/blob/main/sys/sys/errno.h#L61
-            /// </item>
-            /// <item>
-            /// <b>macOS 12+</b>: https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/errno.h#L103
-            /// </item>
-            /// <item>
-            /// <b>Linux (glibc 2.28+)</b>: https://github.com/bminor/glibc/blob/tree/master/sysdeps/mach/hurd/bits/errno.h#L238
-            /// </item>
-            /// <item>
-            /// <b>Linux (musl 1.25+)</b>: https://elixir.bootlin.com/musl/v1.2.5/source/arch/generic/bits/errno.h#L13
-            /// </item>
-            /// </list>
-            /// </remarks>
-            internal const int EACCES = 0x0D;
-
-        #endregion
 
         # region File Status Flags
         
@@ -680,20 +804,18 @@ public static partial class Library
             /// <summary> Do not follow links. </summary>
             /// <remarks>References: <br/>
             /// <list type="bullet">
-            /// <item><b>FreeBSD 12+</b>: https://cgit.freebsd.org/src/tree/sys/sys/fcntl.h#n99</item>
-            /// <item><b>macOS 12+</b>: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h#L125</item>
-            /// <item><b>Linux (glibc)</b>:
-            ///     <list type="bullet">
+            ///     <item><b>FreeBSD 12+</b>: https://cgit.freebsd.org/src/tree/sys/sys/fcntl.h#n99</item>
+            ///     <item><b>macOS 12+</b>: https://github.com/apple/darwin-xnu/blob/main/bsd/sys/fcntl.h#L125</item>
+            /// </list>
+            /// <b>Linux (glibc)</b>: <br/>
+            /// <list type="bullet">
             ///     <item>X64: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/bits/fcntl-linux.h.html#_M/__O_NOFOLLOW</item>
             ///     <item>ARM64: https://codebrowser.dev/glibc/glibc/sysdeps/unix/sysv/linux/aarch64/bits/fcntl.h.html#25</item>
-            ///     </list>
-            /// </item>
-            /// <item><b>Linux (musl)</b>:
-            ///     <list type="bullet">
+            /// </list>
+            /// <b>Linux (musl)</b>:
+            /// <list type="bullet">
             ///     <item>X64: https://github.com/ifduyue/musl/blob/master/arch/generic/bits/fcntl.h#L11</item>
             ///     <item>ARM64: https://github.com/ifduyue/musl/blob/master/arch/aarch64/bits/fcntl.h#L11</item>
-            ///     </list>
-            /// </item>
             /// </list>
             /// </remarks>
             internal static int O_NOFOLLOW => 
@@ -816,7 +938,7 @@ public static partial class Library
                         dirfd: fd,
                         pathname: string.Empty,
                         flags: AT_EMPTY_PATH,
-                        mask: STATX_MASK,
+                        mask: STATX_MASK | STATX_BTIME,
                         buffer
                 ) : IsIntelMac ?
                         FStatNativeIntelMac(fd, buffer) :
@@ -833,6 +955,7 @@ public static partial class Library
         
         }
 
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return StatUnavailable; }
 
         #if DEBUG
         catch (Exception ex)
@@ -878,9 +1001,7 @@ public static partial class Library
         );
 
         if (handle.IsInvalid) {
-            var errorNumber = Marshal.GetLastPInvokeError();
-            handle.Dispose();
-            return errorNumber;
+            return DisposeHandleAndReturnError(handle);
         }
 
         return 0;
@@ -918,9 +1039,7 @@ public static partial class Library
         );
 
         if (handle.IsInvalid) {
-            var errorNumber = Marshal.GetLastPInvokeError();
-            handle.Dispose();
-            return errorNumber;
+            return DisposeHandleAndReturnError(handle);
         }
 
         return 0;
@@ -929,35 +1048,35 @@ public static partial class Library
     /// <summary> A managed wrapper around <c>openat2(2)</c> on Linux machines, both Glibc and Musl. </summary>
     /// <param name="fullPath">The path to use for the call to <c>openat2(2)</c></param>
     /// <param name="how">A <see cref="OpenHow"/>  should open the target path</param>
-    /// <param name="handle"></param>
-    /// <returns></returns>
+    /// <param name="handle">The opened handle, or null if an error occurred.</param>
+    /// <returns>Zero for a successful call, or a non-zero code representing the error number returned by the kernel.</returns>
     [SupportedOSPlatform("linux")]
     internal static unsafe int OpenAt2Managed(string fullPath, ref OpenHow how, out SafeFileHandle? handle)
     {
         handle = default;
 
-        long fileDescriptor = SysCallNative(
-            number: __NR_openat2,
-            dirfd: AT_FDCWD,
-            pathname: fullPath,
-            ref how,
-            size: (nuint)sizeof(OpenHow)
-        );
+        long fileDescriptor;
+
+        do 
+        {
+            fileDescriptor = SysCallNative(
+                number: __NR_openat2,
+                dirfd: AT_FDCWD,
+                pathname: fullPath,
+                ref how,
+                size: (nuint)sizeof(OpenHow)
+            );
+        } 
+        
+        while (fileDescriptor < 0 && Marshal.GetLastPInvokeError() == EINTR);
 
         if (fileDescriptor < 0)
         {
             int errorNumber = Marshal.GetLastPInvokeError();
-            return errorNumber;
+            return errorNumber == 0 ? -1 : errorNumber;
         }
 
         handle = new SafeFileHandle((nint)fileDescriptor, ownsHandle: true);
-
-        if (handle.IsInvalid) {
-            var errorNumber = Marshal.GetLastPInvokeError();
-            handle.Dispose();
-            return errorNumber;
-        }
-
         return 0;
     }
 
@@ -1221,7 +1340,20 @@ public static partial class Library
     /// </list>
     /// </remarks>
     [LibraryImport("libc", EntryPoint = "openat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial SafeFileHandle OpenAtNativeUnix(int fd, string path, int oflag);
+    private static partial SafeFileHandle OpenAtNativeUnixOnce(int fd, string path, int oflag);
+
+    /// <summary> Calls <see cref="OpenAtNativeUnixOnce"/>, recursively until the return code of openat(2) is not <see cref="EINTR"/>. </summary>
+    private static SafeFileHandle OpenAtNativeUnix(int fd, string path, int oflag)
+    {
+        while (true)
+        {
+            var handle = OpenAtNativeUnixOnce(fd, path, oflag);
+
+            if (!handle.IsInvalid || Marshal.GetLastPInvokeError() != EINTR) { return handle; }
+
+            handle.Dispose();
+        }
+    }
 
 
 

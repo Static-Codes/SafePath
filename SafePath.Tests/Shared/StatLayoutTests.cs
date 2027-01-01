@@ -40,7 +40,7 @@ public sealed class StatLayoutTests
     private const uint ExampleDev = 0xDEADBEEF;
 
     /// <summary> A dummy inode value that is 64 bits, to validate inode is read using <c>$INODE64</c> over <c>$INODE32</c>. </summary>
-    private const ulong ExampleIno = 0x00000000DEADBEEF;
+    private const ulong ExampleIno = 0x0123456789ABCDEF;
 
     /// <summary> Octal 755 </summary>
     private const ushort OWNER_FULL_CONTROL_GROUP_OTHER_READ_WRITE = 0x1ED;
@@ -103,7 +103,7 @@ public sealed class StatLayoutTests
         Assert.Equal(UnixFileType.RegularFile, ToUnixFileType(st.st_mode));
     }
 
-    /// <summary> In SafePath v1.0.0.0, <see cref="macOSLayout"/> incorrectly used the FreeBSD inode offset. <br/>
+    /// <summary> In SafePath v0.1.0.0-prerelease, <see cref="macOSLayout"/> incorrectly used the FreeBSD inode offset. <br/>
     /// This would result in <c>st_mode</c> being incorrectly mapped to <c>st_rdev</c> on macOS. <br/>
     /// This test ensures no regression in offset behavior is pushed. </summary>
     [PlatformFact(TestPlatform.All)]
@@ -112,8 +112,8 @@ public sealed class StatLayoutTests
         var modeTest = (ushort)(Dir | OWNER_FULL_CONTROL_GROUP_OTHER_READ_WRITE);
         var buffer = BuildTestBuffer(macOSLayout, modeTest, ExampleDev, ExampleIno);
 
-        // Padding the empty bytes between offsets 24 and 28.
-        buffer.AsSpan(FreeBsdLayout.InodeOffset, 4).Fill(0xFF);
+        // Filling the bytes between offsets 24 and 28, which is where FreeBSD keeps st_mode.
+        buffer.AsSpan(FreeBsdLayout.ModeOffset, 4).Fill(0xFF);
 
         var mode = Decode(macOSLayout, buffer).st_mode;
 
@@ -218,8 +218,8 @@ public sealed class StatLayoutTests
     [PlatformFact(TestPlatform.All)]
     public void FreeBsd_DeviceIs8Bytes()
     {
-        // Pads the 4 byte dummy device value with 4 trailing empty bytes.
-        ulong exampleDev = ExampleDev;
+        // Both halves are set, so reading only 4 bytes returns a different value.
+        ulong exampleDev = 0xFEDCBA98DEADBEEF;
 
         var buffer = BuildTestBuffer(FreeBsdLayout, Reg, exampleDev, ExampleIno);
         
@@ -263,6 +263,7 @@ public sealed class StatLayoutTests
         var st = Decode(LinuxLayout, buffer);
 
         Assert.Equal(UnixFileType.Fifo, ToUnixFileType(st.st_mode));
+        Assert.Equal(ExampleDev, st.st_dev);
         Assert.Equal(ExampleIno, st.st_ino);
     }
 
@@ -293,13 +294,30 @@ public sealed class StatLayoutTests
     }
 
     /// <summary> 
-    /// Ensures the various static <see cref="StatLayout"/> ModeOffset(s) defined in <see cref="Library"/> do not experience regressions. 
+    /// Ensures the various static <see cref="StatLayout"/> offsets defined in <see cref="Library"/> do not experience regressions. 
     /// </summary>
     [PlatformFact(TestPlatform.All)]
     public void LayoutTableMatchesTheDocumentedOffsets()
     {
-        Assert.Equal(4, macOSLayout.ModeOffset);
-        Assert.Equal(24, FreeBsdLayout.ModeOffset);
-        Assert.Equal(28, LinuxLayout.ModeOffset);
+        Assert.Equal(new StatLayout(macOSLayout.Name,   DeviceOffset: 0,   DeviceSize: 4, InodeOffset: 8,  ModeOffset: 4,  CreationTimeOffset: 80), macOSLayout);
+        Assert.Equal(new StatLayout(FreeBsdLayout.Name, DeviceOffset: 0,   DeviceSize: 8, InodeOffset: 8,  ModeOffset: 24, CreationTimeOffset: 96), FreeBsdLayout);
+        Assert.Equal(new StatLayout(LinuxLayout.Name,   DeviceOffset: 136, DeviceSize: 8, InodeOffset: 32, ModeOffset: 28, CreationTimeOffset: 80), LinuxLayout);
+    }
+
+    /// <summary> 
+    /// Compares the decoded creation time with the BCL's, which proves the offset on whichever host runs this. 
+    /// </summary>
+    [PlatformFact(TestPlatform.MacOS | TestPlatform.Linux | TestPlatform.FreeBSD)]
+    public void CreationTime_Matches_The_Bcl()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("birth.txt")!;
+
+        Assert.Equal(0, LStatManaged(file, out var st));
+        Skip.If(st.st_birthtime == 0, "this file system does not record creation times.");
+
+        var expected = (Int128)(File.GetCreationTimeUtc(file) - DateTime.UnixEpoch).Ticks * 100;
+
+        Assert.InRange(st.st_birthtime - expected, -1_000_000_000, 1_000_000_000);
     }
 }

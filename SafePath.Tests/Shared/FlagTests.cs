@@ -81,6 +81,16 @@ public class FlagTests
         finally { File.Delete(socketPath); }
     }
 
+    /// <summary> Whether or not <paramref name="path"/> is short enough to bind a Unix domain socket to. </summary>
+    private static bool CanBindUnixSocket(string path)
+    {
+        try { 
+            _ = new UnixDomainSocketEndPoint(path); 
+            return true; 
+        }
+        catch (ArgumentOutOfRangeException) { return false; }
+    }
+
     /// <summary>
     /// <see cref="UnixDomainSocketEndPoint"/> takes a path between 1 - <c>sun_path</c> characters in length. <br/>
     /// Therefore a path with a length of <c>sun_path</c> + 1 should be rejected. <br/>
@@ -181,12 +191,8 @@ public class FlagTests
         Assert.Equal(typeof(short), Enum.GetUnderlyingType(typeof(ValidationFlags)));
 
         var highest = Enum.GetValues<ValidationFlags>().Max(v => (int)v);
-        var free    = short.MaxValue - highest;
 
-        var remaining = short.MaxValue - highest;
-
-        Assert.Equal(8192, highest);        // IsReserved
-        Assert.Equal(remaining, free);      // exactly 24575 remains
+        Assert.Equal(8192, highest);        // IsReserved; only 16384 is still free
 
         // And the negative/positive pairing is intact.
         foreach (var c in Conditions)
@@ -235,7 +241,6 @@ public class FlagTests
     [InlineData(16385)]    // one past the last free bit
     [InlineData(32768)]    // would not even fit a positive short
     [InlineData(-1)]
-    [InlineData(int.MinValue)]
     public void Validate_Throws_For_Undefined_Flag_Bits(int raw)
     {
         using var scratch = new ScratchSpace();
@@ -256,7 +261,7 @@ public class FlagTests
     [InlineData(16385)]    // one past the last free bit
     [InlineData(32768)]    // would not even fit a positive short
     [InlineData(-1)]
-    [InlineData(int.MinValue)]    public void ValidatePathHandle_Throws_For_Undefined_Flag_Bits(int raw)
+    public void ValidatePathHandle_Throws_For_Undefined_Flag_Bits(int raw)
     {
         using var scratch = new ScratchSpace();
         var file = scratch.CreateFile("bits.txt");
@@ -264,8 +269,7 @@ public class FlagTests
 
         Skip.If(Enum.IsDefined(flags), $"{raw} happens to be defined.");
 
-        var ex = Record.Exception(() => ValidatePathHandle(file!, flags));
-        Assert.IsType<InvalidCastException>(Record.Exception(() => ex) ?? ex);
+        Assert.IsType<InvalidCastException>(Record.Exception(() => ValidatePathHandle(file!, flags)));
     }
 
     /// <summary>
@@ -284,7 +288,6 @@ public class FlagTests
 
         Assert.True(result.IsValid);
         Assert.Null(result.FailureReason);
-        Assert.Equal(ValidationFlags.None, result.Identified & ValidationFlags.None);
     }
 
     /// <summary>[Pin] Unknown bits are currently ignored by HasRequested.</summary>

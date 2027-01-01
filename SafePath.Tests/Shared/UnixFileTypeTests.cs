@@ -86,11 +86,13 @@ public sealed class UnixFileTypeTests
     {
         using var scratch = new ScratchSpace();
         var socketPath = Path.Combine(scratch.RootDirectory, "s.sock");
-        if (System.Text.Encoding.UTF8.GetByteCount(socketPath) > 100) { return; }
+        Skip.If(
+            condition: System.Text.Encoding.UTF8.GetByteCount(socketPath) > 100, 
+            reason: "the temporary directory's path is too long for a socket."
+        );
 
         using var socket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Unspecified);
-        try { socket.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(socketPath)); }
-        catch (Exception) { return; }
+        socket.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(socketPath));
 
         var link = Path.Combine(scratch.RootDirectory, "link-to-sock");
         LiveTests.CreateSymlink_Or_SkipCall(link, socketPath);
@@ -227,7 +229,8 @@ public sealed class UnixFileTypeTests
         Skip.IfNot(cultureSensitive, "this ICU version does not ignore the character; nothing to observe.");
 
         Assert.False(IsBlockDevice(path));            // Ordinal
-        Assert.False(IsReservedPath(path));          // Guard: Identify's culture-sensitive check says true
+        Assert.False(IsReservedPath(path));
+        Assert.Equal(ValidationFlags.None, Validate(path, ValidationFlags.None).Identified);
     }
 
     /// <summary>[Pin] The control: a clean /dev path agrees under both comparers.</summary>
@@ -243,6 +246,21 @@ public sealed class UnixFileTypeTests
         
         Assert.True(IsBlockDevice(path));
         Assert.True(IsReservedPath(path));
+    }
+
+    /// <summary>[Guard] A trailing separator must not make the kernel follow the link.</summary>
+    [PlatformFact(TestPlatform.Linux | TestPlatform.MacOS | TestPlatform.FreeBSD)]
+    [UnsupportedOSPlatform("windows")]
+    public void GetUnixFileType_Does_Not_Follow_A_Link_With_A_Trailing_Separator()
+    {
+        using var scratch = new ScratchSpace();
+        var dir = Path.Combine(scratch.RootDirectory, "dir");
+        var target = Directory.CreateDirectory(dir).FullName;
+        var link = Path.Combine(scratch.RootDirectory, "link");
+        LiveTests.CreateSymlink_Or_SkipCall(link, target, isDirectory: true);
+
+        Assert.Equal(UnixFileType.Symlink, GetUnixFileType(link));
+        Assert.Equal(UnixFileType.Symlink, GetUnixFileType(link + "/"));
     }
 
     // ---------------------------------------------------------------- L-09

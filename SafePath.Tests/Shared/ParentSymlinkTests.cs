@@ -280,7 +280,7 @@ public sealed class ParentSymlinkTests
 
             Assert.False(result.IsValid);
             Assert.Contains("Exit code: 13", result.FailureReason);
-            Assert.Throws<IOException>(() => IsSymlink(path));
+            Assert.Throws<UnauthorizedAccessException>(() => IsSymlink(path));
 
             using var open = ValidatePathHandle(path, ValidationFlags.None);
             Assert.Null(open.Handle);

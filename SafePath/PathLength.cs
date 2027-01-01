@@ -60,8 +60,10 @@ public static partial class PathLength
     /// <exception cref="PlatformNotSupportedException"/>
     private static long GetMaxPathLength(string? path = null)
     {
-        // If no path is provided for lookup, the cwd is used via the '.' alias.
-        path ??= ".";
+        // If no path is provided for lookup, the Unix root directory is used.
+        // The root directory will always exist, and will always be searchable.
+        // This eliminates any potential for access errors stemming from using the current working directory.
+        path ??= "/";
 
         long result;
 

@@ -9,7 +9,7 @@ namespace SafePath.Tests.Shared;
 /// IsSymlink skips the length and NUL checks; GetUnixFileType/IsPipe/IsSocket/IsBlockDevice
 /// use a raw Path.GetFullPath and throw arbitrary BCL exceptions.
 ///
-/// Audit M-07: IsReservedPath returns false ("not reserved") when TryGetFullPath fails.
+/// Audit M-07: IsReservedPath returned false ("not reserved") when TryGetFullPath failed.
 /// </summary>
 public sealed class PublicApiGuardTests
 {
@@ -19,6 +19,7 @@ public sealed class PublicApiGuardTests
         {
             var data = new TheoryData<string>
             {
+                null!,                                                // null/whitespace
                 "",                                                   // null/whitespace
                 " ",                                                  // null/whitespace
                 "\t\r\n",                                             // null/whitespace
@@ -85,32 +86,67 @@ public sealed class PublicApiGuardTests
     public static void ValidatePathHandle_Rejects_Bad_Input(string path) 
         => AssertGuarded(() => ValidatePathHandle(path, ValidationFlags.None), path);
 
-    /// <summary>[Pin] IsReservedPath accepts a null rawPath when fullPath is supplied.</summary>
+    /// <summary>[Guard] IsReservedPath rejects the same input as every other helper.</summary>
+    [Theory]
+    [MemberData(nameof(RejectedInputs))]
+    public static void IsReservedPath_Rejects_Bad_Input(string path) => AssertGuarded(() => IsReservedPath(path), path);
+
+    /// <summary>[Guard] PATH_MAX counts bytes on Unix, so a path of two-byte characters is too long at half as many.</summary>
     [PlatformFact(TestPlatform.Linux | TestPlatform.MacOS | TestPlatform.FreeBSD)]
-    public void IsReservedPath_Accepts_A_Null_RawPath_When_FullPath_Is_Supplied_Unix()
+    public void MultiByte_Path_Length_Is_Measured_In_Bytes()
     {
-        Assert.True(IsReservedPath("/usr/bin"));
-        Assert.True(IsReservedPath(null, "/usr/bin"));
+        var segment = new string('é', 100);
+        var path = "/" + string.Join('/', Enumerable.Repeat(segment, (int)PathLength.Max / 200 + 1));
+
+        Assert.True(path.Length < PathLength.Max);
+        Assert.Throws<PathTooLongException>(() => Validate(path, ValidationFlags.None));
+        Assert.Throws<PathTooLongException>(() => IsSymlink(path));
     }
 
-    /// <summary>[Pin] IsReservedPath accepts a null rawPath when fullPath is supplied.</summary>
-    [PlatformFact(TestPlatform.Windows)]
-    public void IsReservedPath_Accepts_A_Null_RawPath_When_FullPath_Is_Supplied_Windows()
+    /// <summary>[Guard] Every public helper throws the BCL exception for the failure, instead of a bare IOException.</summary>
+    [PlatformFact(TestPlatform.Linux | TestPlatform.MacOS | TestPlatform.FreeBSD)]
+    [UnsupportedOSPlatform("windows")]
+    public void Helpers_Throw_The_Matching_Bcl_Exception()
     {
-        var path = $@"{Path.GetPathRoot(Environment.SystemDirectory)}Windows\System32";
-        Assert.True(IsReservedPath(path));
-        Assert.True(IsReservedPath(null, path));
+        using var scratch = new ScratchSpace();
+        var longName = Path.Combine(scratch.RootDirectory, new string('a', 300));
+
+        Assert.Throws<PathTooLongException>(() => IsSymlink(longName));
+        Assert.Throws<PathTooLongException>(() => GetUnixFileType(longName));
+
+        var locked = Directory.CreateDirectory(Path.Combine(scratch.RootDirectory, "locked"), UnixFileMode.None).FullName;
+
+        try
+        {
+            Skip.If(Environment.IsPrivilegedProcess, "root ignores mode bits.");
+
+            var child = Path.Combine(locked, "child.txt");
+            Assert.Throws<UnauthorizedAccessException>(() => IsSymlink(child));
+            Assert.Throws<UnauthorizedAccessException>(() => GetUnixFileType(child));
+            Assert.Throws<UnauthorizedAccessException>(() => IsPipe(child));
+            Assert.Throws<UnauthorizedAccessException>(() => IsSocket(child));
+            Assert.Throws<UnauthorizedAccessException>(() => IsBlockDevice(child));
+        }
+        finally { File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+    }
+
+    /// <summary>[Guard] A reserved path is recognized by its text, even if the user is not allowed to search it.</summary>
+    [PlatformFact(TestPlatform.Linux | TestPlatform.FreeBSD)]
+    public void Reserved_Path_Below_An_Unsearchable_Directory_Is_Reserved() => Assert.True(IsReservedPath("/root/.ssh/id_rsa"));
+
+    /// <summary>[Guard] The root itself is reserved, without making everything below it reserved.</summary>
+    [PlatformFact(TestPlatform.Linux | TestPlatform.MacOS | TestPlatform.FreeBSD)]
+    public void The_Root_Is_Reserved_By_Exact_Match()
+    {
+        Assert.True(IsReservedPath("/"));
+        Assert.False(IsReservedPath("/opt/anything"));
     }
 
     /// <summary>
-    /// [Guard] M-07: when TryGetFullPath fails and no fullPath was supplied, IsReservedPath
-    /// must fail CLOSED (return true) or throw -- never return false.
+    /// [Guard] A namespaced path with an odd ending must be reserved or throw -- never return false.
     ///
-    /// NOTE: a deterministic trigger needs a seam, because Path.GetFullPath is pure managed
-    /// on .NET and rarely throws for a length/NUL-checked string. The cheapest seam is an
-    /// internal overload taking a resolver delegate:
-    ///   internal static bool IsReservedPath(string? rawPath, Func<string,string?> resolver, ...)
-    /// Until then this is the Windows-only observable case.
+    /// The device namespace check answers this one. The case where resolution itself fails needs a deleted
+    /// working directory, which is shared by the whole process, so it has to be tested from a child process.
     /// </summary>
     [PlatformFact(TestPlatform.Windows)]
     public void IsReservedPath_Fails_Closed_When_Resolution_Fails()

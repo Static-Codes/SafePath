@@ -49,10 +49,14 @@ public enum TestPlatform
     /// <summary> FreeBSD 12+. [ARM64/X64] </summary>
     FreeBSD = 1 << 3,
     
-    /// <summary> A Linux distro running under the Windows Subsystem for Linux. Tests marked <see cref="Linux"/> also run there. </summary>
+    /// <summary> 
+    /// A Linux distro running under the Windows Subsystem for Linux. Tests marked <see cref="Linux"/> also run there. 
+    /// </summary>
     WSL = 1 << 4,
     
-    /// <summary> All supported test platforms </summary>
+    /// <summary> 
+    /// All supported test platforms (Excluding <see cref="WSL"/>.
+    /// </summary>
     All = Windows | MacOS | Linux | FreeBSD
 }
 
@@ -265,7 +269,7 @@ internal sealed class ScratchSpace : IDisposable
 {
     /// <summary> The absolute path of the scratch directory, that is guaranteed to be user-writable, regardless of host platform. </summary>
     /// <remarks> 
-    /// As of SafePath v1.0.0.0, the following tests ensure that no behavioral regressions are pushed to origin:
+    /// As of SafePath v1.0.0.0-rc1, the following tests ensure that no behavioral regressions are pushed to origin:
     /// <list type="bullet">
     /// <item><see cref="LiveTests.ScratchSpace_Is_UserWritable"/></item>
     /// <item><see cref="LiveTests.ScratchSpace_Files_Are_ProperlyClassified"/></item>

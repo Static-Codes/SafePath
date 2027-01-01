@@ -70,6 +70,9 @@ public sealed class ReservedPathTests
     [InlineData(@"\\localhost\C$\ProgramData")]
     [InlineData(@"\\localhost\c$\windows")]                 // case-insensitive on NT
     [InlineData(@"\\localhost\C$\Windows/")]                // alt separator
+    [InlineData(@"\\127.0.0.1\C$\Windows")]
+    [InlineData(@"\\127.0.0.1\C$\Windows\System32")]
+    [InlineData(@"\\localhost\ADMIN$\System32")]
     public void Admin_Share_Of_The_Boot_Drive_Is_Reserved(string path)
     {
         Skip.IfNot(OperatingSystem.IsWindows());
@@ -81,32 +84,32 @@ public sealed class ReservedPathTests
 
     /// <summary>[Guard] Negative side of the same fix.</summary>
     [SkippableTheory]
-    [InlineData(@"\\localhost\D$\Windows")]                  // a different boot drive
     [InlineData(@"\\localhost\C$\Windowss")]                 // whole-segment matching
     [InlineData(@"\\localhost\C$\WindowsApps")]
     [InlineData(@"\\fileserver\C$\Windows")]                 // a remote host
-    [InlineData(@"\\127.0.0.1\C$\Windows")]                  // see [Pin] below
     [InlineData(@"\\localhost\Windows")]
     public void Admin_Share_Non_Matches_Are_Not_Reserved(string path)
     {
         Skip.IfNot(OperatingSystem.IsWindows());
-        if (path.StartsWith($@"\\localhost\{WindowsBootDriveLetter}$", StringComparison.OrdinalIgnoreCase)) { return; }
+        path = path.Replace(@"\C$\", $@"\{WindowsBootDriveLetter}$\", StringComparison.OrdinalIgnoreCase);
         Assert.False(IsReservedPath(path), path);
     }
 
+    /// <summary>[Guard] A drive that Windows is not installed on.</summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void Admin_Share_Of_Another_Drive_Is_Not_Reserved()
+    {
+        var other = WindowsBootDriveLetter.Equals("D", StringComparison.OrdinalIgnoreCase) ? "E" : "D";
+        Assert.False(IsReservedPath($@"\\localhost\{other}$\Windows"));
+    }
+
     /// <summary>
-    /// [Pin] Two gaps the audit calls out but the current list cannot cover.
-    /// (a) The bare share "\\localhost\C$" is not reserved: IsReservedBySystem requires
-    ///     equality or a "+ separator" prefix, and the list only holds "...\C$\Windows".
-    /// (b) "\\127.0.0.1\C$\..." and "\\&lt;hostname&gt;\C$\..." are unhandled.
-    /// Update these when the fix widens the matcher.
+    /// [Pin] The bare share is the root of a drive, which is not reserved, and another machine's directories are its own concern.
     /// </summary>
     [SkippableTheory]
     [InlineData(@"\\localhost\C$")]
-    [InlineData(@"\\127.0.0.1\C$\Windows")]
-    [InlineData(@"\\127.0.0.1\C$\Windows\System32")]
     [InlineData(@"\\FILESERV\C$\Windows")]
-    public void Known_Admin_Share_Gaps_Are_Currently_Not_Reserved(string path)
+    public void Bare_And_Remote_Admin_Shares_Are_Not_Reserved(string path)
     {
         Skip.IfNot(OperatingSystem.IsWindows());
         var p = path.Replace(@"\C$\", $@"\{WindowsBootDriveLetter}$\");

@@ -177,6 +177,7 @@ public static class LiveTests
 
         Assert.Null(result.Handle);
         Assert.False(result.Validation.IsValid);
+        Assert.Contains("found a symlink", result.Validation.FailureReason);
     }
 
     /// <summary> On every Unix-like machine, <c>/usr/bin</c> must report as a reserved system directory. </summary>
@@ -214,10 +215,10 @@ public static class LiveTests
             if (isDirectory) { Directory.CreateSymbolicLink(link, target); }
             else { File.CreateSymbolicLink(link, target); }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (OperatingSystem.IsWindows() && ex is IOException or UnauthorizedAccessException)
         {
             Skip.If(
-                condition: OperatingSystem.IsWindows() && ex is IOException or UnauthorizedAccessException, 
+                condition: true, 
                 reason: $"Creating symlinks on Windows requires UAC elevation, please rerun this tests: {ex.Message}"
             );
         }

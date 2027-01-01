@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using Xunit;
 using static SafePath.Library;
+using static SafePath.NativeError;
 using static SafePath.Tests.Shared.PathLengthTests;
 
 namespace SafePath.Tests.Windows;
@@ -28,18 +29,11 @@ public sealed class InternalTests
         => Assert.Equal(expected, SanitizeFinalPathWindows(input));
 
     
-    /// <summary>[Pin] NEW FINDING: the UNC branch is OrdinalIgnoreCase while the device branch is Ordinal.</summary>
-    [PlatformFact(TestPlatform.Windows)]
-    public void Sanitize_Compares_The_Two_Prefixes_Differently()
-    {
-        Assert.Equal(@"\\?\",   @"\\?\");                                  // Ordinal
-        Assert.NotEqual(StringComparer.Ordinal, StringComparer.OrdinalIgnoreCase);
-
-        var unc = SanitizeFinalPathWindows(@"\\?\UNC\share\dir");
-        var dev = SanitizeFinalPathWindows(@"\\?\UNC\share\dir");
-        Assert.Equal(@"\\share\dir", unc);
-        _ = dev;
-    }
+    /// <summary>[Pin] The UNC prefix is matched without regard to case.</summary>
+    [Theory]
+    [InlineData(@"\\?\UNC\share\dir")]
+    [InlineData(@"\\?\unc\share\dir")]
+    public void Sanitize_Ignores_The_Case_Of_The_Unc_Prefix(string input) => Assert.Equal(@"\\share\dir", SanitizeFinalPathWindows(input));
 
     /// <summary>
     /// [Pin] L-06: TryGetFullWindowsPath rejects `> 260` while PathLength rejects `>= 260`.
@@ -159,6 +153,7 @@ public sealed class InternalTests
         var error = OpenForAccessWindows(scratch.RootDirectory, FileAccess.Read, out var handle);
 
         Assert.Equal(0, error);
+        handle!.Dispose();
     }
 
     /// <summary>

@@ -73,9 +73,9 @@ public sealed partial class PublicApiTests
 
     /// <summary> Ensures case-insensitive system directories are reserved using both forward and back slashes as path separators. </summary>
     [PlatformFact(TestPlatform.Windows)]
-    public void SystemDirectories_On_Non_Boot_Drive_Are_Reserved()
+    public void SystemDirectories_On_Non_Boot_Drive_Are_Not_Reserved()
     {
-        var rootDirectory = GetUnusedDriveLetter();
+        var rootDirectory = GetUnusedDriveLetter() + @":\";
         Assert.False(IsReservedPath(rootDirectory  + "Windows"));
         Assert.False(IsReservedPath(rootDirectory + @"Windows\System32\drivers"));
         Assert.False(IsReservedPath(rootDirectory + @"Program Files\Anything"));
@@ -85,6 +85,20 @@ public sealed partial class PublicApiTests
         Assert.False(IsReservedPath(rootDirectory + "windows/System32"));
         Assert.False(IsReservedPath(rootDirectory + "System Volume Information"));
         Assert.False(IsReservedPath(rootDirectory + "$Recycle.Bin"));
+    }
+
+    /// <summary> A file that another process holds exclusively is refused with a reason, not an exception. </summary>
+    [PlatformFact(TestPlatform.Windows)]
+    public void ValidatePathHandle_Reports_A_Sharing_Violation_Windows()
+    {
+        using var scratch = new ScratchSpace();
+        var file = scratch.CreateFile("busy.txt")!;
+
+        using var exclusive = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var result = ValidatePathHandle(file, ValidationFlags.IsFile);
+
+        Assert.Null(result.Handle);
+        Assert.Equal(FailureReasons.InUse, result.Validation.FailureReason);
     }
 
     /// <summary> Reservation matching is based off whole path segments, not string prefixes. <br/>
@@ -437,7 +451,7 @@ public sealed partial class PublicApiTests
         try
         {
             virtualDriveRoot = CreateVirtualDrive(targetDir);
-            string virtualFilePath = Path.Combine(virtualDriveRoot, "virtualFile.txt");
+            string virtualFilePath = Path.Combine(virtualDriveRoot, "targetFile.txt");
 
             using var virtualDriveResult = ValidatePathHandle(
                 path: virtualFilePath,
@@ -448,11 +462,12 @@ public sealed partial class PublicApiTests
 
             Assert.False(virtualDriveResult.Validation.IsValid);
             Assert.Null(virtualDriveResult.Handle);
+            Assert.Equal(FailureReasons.ChangedAtOpen, virtualDriveResult.Validation.FailureReason);
 
             mappedDriveRoot = CreateMappedNetworkDrive(targetDir);
             if (mappedDriveRoot is not null)
             {
-                string mappedFilePath = Path.Combine(mappedDriveRoot, "mappedFile.txt");
+                string mappedFilePath = Path.Combine(mappedDriveRoot, "targetFile.txt");
 
                 using var mappedResult = ValidatePathHandle(
                     path: mappedFilePath,
@@ -463,6 +478,10 @@ public sealed partial class PublicApiTests
 
                 Assert.False(mappedResult.Validation.IsValid);
                 Assert.Null(mappedResult.Handle);
+                Assert.Contains(
+                    [FailureReasons.ChangedAtOpen, FailureReasons.NoFileId], 
+                    reason => reason == mappedResult.Validation.FailureReason
+                );
             }
         }
         finally

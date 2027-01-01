@@ -29,7 +29,7 @@ public sealed class DefensiveSwapTests
 
         string? swapTarget = null;
 
-        using var result = ValidatePathHandle(file, ValidationFlags.IsFile,
+        using var result = ValidatePathHandleCore(file, ValidationFlags.IsFile,
             beforeOpen: path =>
             {
                 var p    = Path.GetDirectoryName(path)!;
@@ -41,8 +41,7 @@ public sealed class DefensiveSwapTests
 
                 Directory.Move(p, moved);
                 swapTarget = moved;
-                Directory.CreateSymbolicLink(p, moved);   // isDirectory: true
-                return true;
+                LiveTests.CreateSymlink_Or_SkipCall(p, attacker, isDirectory: true);
             });
 
         try
@@ -50,23 +49,7 @@ public sealed class DefensiveSwapTests
             Assert.Null(result.Handle);
             Assert.False(result.Validation.IsValid);
 
-            if (OperatingSystem.IsWindows())
-            {
-                // Open succeeds through the link; the final-path comparison rejects it.
-                Assert.Contains("path had changed", result.Validation.FailureReason, StringComparison.OrdinalIgnoreCase);
-            }
-
-            else
-            {
-                // openat2 RESOLVE_NO_SYMLINKS / O_NOFOLLOW_ANY / walker O_NOFOLLOW all fail at open.
-                var reason = result.Validation.FailureReason!;
-                Assert.DoesNotContain("path had changed", reason, StringComparison.OrdinalIgnoreCase);
-                Assert.True(
-                    reason.Contains("ELOOP", StringComparison.OrdinalIgnoreCase) ||
-                    reason.Contains("errno", StringComparison.OrdinalIgnoreCase) ||
-                    reason.Contains("no longer exists", StringComparison.OrdinalIgnoreCase),
-                    reason);
-            }
+            AssertRefusedBecauseOfALinkedParent(result);
         }
         finally
         {
@@ -90,17 +73,30 @@ public sealed class DefensiveSwapTests
         var file   = Path.Combine(parent, "target.txt");
         File.WriteAllText(file, "legit");
 
-        using var result = ValidatePathHandle(file, ValidationFlags.IsFile,
+        using var result = ValidatePathHandleCore(file, ValidationFlags.IsFile,
             beforeOpen: path =>
             {
                 var p = Path.GetDirectoryName(path)!;
                 Directory.Move(p, p + ".moved");
-                Directory.CreateSymbolicLink(p, p + ".moved");
-                return true;
+                LiveTests.CreateSymlink_Or_SkipCall(p, p + ".moved", isDirectory: true);
             });
 
         Assert.Null(result.Handle);
         Assert.False(result.Validation.IsValid);
+        AssertRefusedBecauseOfALinkedParent(result);
+    }
+
+    /// <summary> 
+    /// Windows follows the parent and is refused by the final path. Every other host refuses the link itself:
+    /// openat2 and O_NOFOLLOW_ANY report a symlink, while the walker may report that the parent is not a directory. 
+    /// </summary>
+    private static void AssertRefusedBecauseOfALinkedParent(ValidatedHandleResult result)
+    {
+        string[] expected = OperatingSystem.IsWindows() ? 
+            [FailureReasons.ChangedAtOpen] : 
+            [FailureReasons.SymlinkRefused, FailureReasons.ParentNotDirectory];
+
+        Assert.Contains(expected, reason => reason == result.Validation.FailureReason);
     }
 
     /// <summary>
@@ -117,16 +113,15 @@ public sealed class DefensiveSwapTests
         var file   = Path.Combine(parent, "target.txt");
         File.WriteAllText(file, "legit");
 
-        using var result = ValidatePathHandle(file, ValidationFlags.IsFile,
+        using var result = ValidatePathHandleCore(file, ValidationFlags.IsFile,
             beforeOpen: path =>
             {
                 Directory.Move(gp, gp + ".moved");
-                Directory.CreateSymbolicLink(gp, gp + ".moved");
-                return true;
+                LiveTests.CreateSymlink_Or_SkipCall(gp, gp + ".moved", isDirectory: true);
             });
 
         Assert.Null(result.Handle);
-        Assert.DoesNotContain("path had changed", result.Validation.FailureReason!, StringComparison.OrdinalIgnoreCase);
+        AssertRefusedBecauseOfALinkedParent(result);
     }
 
     // ------------------------------------------------------------- M-04

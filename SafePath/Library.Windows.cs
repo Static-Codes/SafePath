@@ -19,8 +19,10 @@
 // SOFTWARE.
 
 using Microsoft.Win32.SafeHandles;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using static SafePath.NativeError;
 
 namespace SafePath;
 
@@ -45,17 +47,7 @@ public static partial class Library
     /// <remarks> https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew#:~:text=OPEN%5FEXISTING,-3 </remarks>
     internal const uint OPEN_EXISTING = 3;
 
-    # region Error codes
-
-    // Reference: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/18d8fbe8-a967-4f1c-ae50-99ca8e491d2d
-    internal const uint ERROR_FILE_NOT_FOUND = 0x00000002;
-    internal const uint ERROR_PATH_NOT_FOUND = 0x00000003;
-    internal const int ERROR_INVALID_HANDLE_VALUE = -1;
-    internal const int ERROR_ACCESS_DENIED = 0x00000005;
-    internal const int ERROR_SHARING_VIOLATION = 0x00000020;
-    internal const int ERROR_CANT_ACCESS_FILE = 0x00000780;
-
-    # endregion
+    
 
     /// <summary> Equivalent to <c>FILE_SHARE_DELETE (0x4) | FILE_SHARE_READ (0x1) | FILE_SHARE_WRITE (0x2)</c> </summary>
     /// <remarks> Used by <see cref="CreateFileWNativeWindows"/> in <see cref="TryOpenHandleNoFollow"/> </remarks>
@@ -115,17 +107,7 @@ public static partial class Library
     }
     
 
-    /// <summary> The enum member of <c>FileIdInfo</c> from the Win32 <c>_FILE_INFO_BY_HANDLE_CLASS</c> </summary>
-    /// <remarks> 
-    /// Reference: https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ne-minwinbase-file_info_by_handle_class
-    /// </remarks>
-    internal const int FileAttributeTagInfoClass = 9;
-
-    /// <summary> The enum member of <c>FileIdInfo</c> from the Win32 <c>_FILE_INFO_BY_HANDLE_CLASS</c> </summary>
-    /// <remarks> 
-    /// Reference: https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ne-minwinbase-file_info_by_handle_class
-    /// </remarks>
-    internal const int FileIdInfoClass = 18;
+    
 
     # region Windows Reparse Tags for UNIX
 
@@ -158,6 +140,7 @@ public static partial class Library
 
     # endregion
 
+    /// <summary> Used to check the result of the bitwise operation done in <see cref="IsCloudTag"/> </summary>
     internal const uint IO_REPARSE_TAG_CLOUD = 0x9000001A;
 
     /// <summary>
@@ -166,8 +149,20 @@ public static partial class Library
     /// <remarks> The result of a bitwise NOT operation on <c>0x0000F000</c></remarks>
     internal const int CLOUD_TAG_BITMASK = -0xF001;
 
+    /// <summary> The enum member of <c>FileIdInfo</c> from the Win32 <c>_FILE_INFO_BY_HANDLE_CLASS</c> </summary>
+    /// <remarks> 
+    /// Reference: https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ne-minwinbase-file_info_by_handle_class
+    /// </remarks>
+    internal const int FileAttributeTagInfoClass = 9;
+
+    /// <summary> The enum member of <c>FileIdInfo</c> from the Win32 <c>_FILE_INFO_BY_HANDLE_CLASS</c> </summary>
+    /// <remarks> 
+    /// Reference: https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ne-minwinbase-file_info_by_handle_class
+    /// </remarks>
+    internal const int FileIdInfoClass = 18;
+
     /// <summary>
-    /// Covers the following tags using the bitmask <see cref="CLOUD_TAG_BITMASK"/> which checks bits 12-15:
+    /// Covers the following tags using <see cref="CLOUD_TAG_BITMASK"/> which checks bits 12-15:
     /// <list type="bullet">
     ///     <item><c>IO_REPARSE_TAG_CLOUD  </c> - <c>0x9000001A</c> </item>
     ///     <item><c>IO_REPARSE_TAG_CLOUD_1</c> - <c>0x9000101A</c> </item>
@@ -238,9 +233,22 @@ public static partial class Library
                                                        IO_REPARSE_TAG_STORAGE_SYNC or
                                                        IO_REPARSE_TAG_PROJFS or
                                                        IO_REPARSE_TAG_SIS;
-
-    internal static UnixFileType? SpecialTypeOf(FileAttributes a, uint tag) =>
-        !a.HasFlag(FileAttributes.ReparsePoint) ? null : tag switch {
+    /// <summary>
+    /// Attempts to resolve the <see cref="UnixFileType"/> associated with <paramref name="tag"/> if <paramref name="attributes"/> has a <see cref="FileAttributes.ReparsePoint"/> set.
+    /// </summary>
+    /// <param name="attributes">The <see cref="FileAttributes"/> associated with a given path. </param>
+    /// <param name="tag">The reparse tag from the NTFS Reparse Point on <paramref name="attributes"/>. </param>
+    /// <returns>
+    /// One of the following values: <br/>
+    /// <list type="bullet">
+    ///     <item> <see cref="IO_REPARSE_TAG_AF_UNIX"/> </item>
+    ///     <item> <see cref="IO_REPARSE_TAG_LX_FIFO"/> </item>
+    ///     <item> <see cref="IO_REPARSE_TAG_LX_CHR"/> </item>
+    ///     <item> <see cref="IO_REPARSE_TAG_LX_BLK"/> </item>
+    /// </list>
+    /// </returns>
+    internal static UnixFileType? SpecialTypeOf(FileAttributes attributes, uint tag) =>
+        !attributes.HasFlag(FileAttributes.ReparsePoint) ? null : tag switch {
             IO_REPARSE_TAG_AF_UNIX => UnixFileType.DomainSocket,
             IO_REPARSE_TAG_LX_FIFO => UnixFileType.Fifo,
             IO_REPARSE_TAG_LX_CHR  => UnixFileType.CharacterDevice,
@@ -259,11 +267,11 @@ public static partial class Library
     /// <param name="Attributes">The <see cref="FileAttributes"/>(s) from the file represented by the current handle. </param>
     /// <param name="VolumeSerialNumber">
     /// The identifier of the device where the file is stored. <br/>
-    /// This is equivalent to POSIX's <see cref="Stat.st_ino"/> value.
+    /// This is equivalent to POSIX's <see cref="Stat.st_dev"/> value.
     /// </param>
     /// <param name="Identifier">
     /// The identifier for the file system entry associated with the file on disk. <br/>
-    /// This is equivalent to POSIX's <see cref="Stat.st_dev"/> value. 
+    /// This is equivalent to POSIX's <see cref="Stat.st_ino"/> value. 
     /// </param>
     /// <param name="ReparseTag">The reparse point bits; </param>
     /// <param name="IsSymlink">Whether or not the handle is associated with a symlink to a final target.</param>
@@ -434,7 +442,8 @@ public static partial class Library
             }
 
             if (error is not (ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION)) {
-                throw new IOException($"CreateFileW failed with Windows error {error}.");
+                // This is the HRESULT that the BCL uses for a Win32 error.
+                throw new IOException($"CreateFileW failed with Windows error {error}.", unchecked((int)0x80070000) | error);
             }
         }
 
@@ -503,7 +512,6 @@ public static partial class Library
 
             if (originalHandleInfo.SpecialType is not null) { return ERROR_CANT_ACCESS_FILE; }
 
-            // Since 
             var tag = originalHandleInfo.ReparseTag ?? 0;
 
             var isCloudOrTransparent = IsCloudTag(tag) || IsTransparentTag(tag);
@@ -534,7 +542,8 @@ public static partial class Library
                 return ERROR_CANT_ACCESS_FILE;
             }
             var isUnsetHandle = originalHandleInfo.Identifier == UInt128.Zero;
-            var hasMismatchingHandle = reopenedHandleInfo.Identifier != originalHandleInfo.Identifier;
+            var hasMismatchingHandle = reopenedHandleInfo.Identifier != originalHandleInfo.Identifier ||
+                                       reopenedHandleInfo.VolumeSerialNumber != originalHandleInfo.VolumeSerialNumber;
             
             if (isUnsetHandle || hasMismatchingHandle)
             {
@@ -556,6 +565,175 @@ public static partial class Library
                 handle = null; 
             }
         }
+    }
+
+    /// <summary> 
+    /// Parses <paramref name="path"/> to determine whether or not it's an admin share on the current Windows host. <br/>
+    /// This parsing doesn't require a share name lookup. <br/>
+    /// If <paramref name="path"/> is an admin share, it's sanitized and its local path is returned. <br/>
+    /// </summary>
+    /// <remarks> For example: <c>\\127.0.0.1\C$\Windows</c> becomes <c>C:\Windows</c>. </remarks>
+    /// <param name="path">An absolute Windows path.</param>
+    /// <param name="machineName">The name identifier assigned to the current Windows machine during installation.</param>
+    /// <param name="windowsDirectory">The Windows installation directory that <c>ADMIN$</c> shares point to. </param>
+    /// <returns>
+    /// The localized path on disk that is represented by the admin share, or <c>null</c> if <paramref name="path"/> is not an admin share.
+    /// </returns>
+    internal static string? LocalizeWindowsAdminShare(string path, string machineName, string windowsDirectory)
+    {
+        path = path.Replace('/', '\\');
+
+        // If the path doesn't start with the ADS prefix, it clearly isn't an ADS.
+        if (!path.StartsWith(@"\\", StringComparison.Ordinal)) { return null; }
+
+        var segments = path[2..].Split('\\', 3);
+        
+        // If the path is less than 2 chars in length it cannot contain the ADS prefix.
+        // Additionally, if the path is not a network path, then it cannot be an ADS.
+        if (segments.Length < 2 || !IsLocalHost(segments[0], machineName)) { return null; }
+
+        var remainingPath = segments.Length == 3 ? 
+                                segments[2].TrimStart('\\') : 
+                                string.Empty;
+
+        var shareName = segments[1];
+
+        if (shareName.Equals("ADMIN$", StringComparison.OrdinalIgnoreCase)) { 
+            return 
+                remainingPath.Length == 0 ? 
+                    windowsDirectory : 
+                    $@"{windowsDirectory}\{remainingPath}"; 
+        }
+
+        var isRootShare = 
+            shareName.Length == 2 && 
+            shareName[1] == '$' && 
+            char.IsAsciiLetter(shareName[0]);
+
+        var localizedPath = isRootShare ? 
+            $@"{shareName[0]}:\{remainingPath}" : 
+            null;
+
+        return localizedPath;
+    }
+
+    /// <summary> Removes a Windows alternate data stream suffix, if present. </summary>
+    /// <remarks> If <c>C:\Windows:stream-name</c> is provided, then <c>C:\Windows</c> is returned. </remarks>
+    /// <param name="path">The path to evaluate for a Windows ADS suffix.</param>
+    /// <returns><paramref name="path"/> up to the first colon proceeding the drive letter.</returns>
+    [SupportedOSPlatform("windows")]
+    private static string RemoveAlternativeDataStreamSuffix(string path)
+    {   
+        // Named drive paths, device paths, and network paths (including UNC) aren't modified.
+        if (path.Length >= 2 && path[1] == ':' && char.IsLetter(path[0]))
+        {
+            var streamIndex = path.IndexOf(':', 2);
+            return streamIndex < 0 ? 
+                path : 
+                path[..streamIndex];
+        }
+        return path;
+    }
+
+    /// <summary>
+    /// Determines whether or not <paramref name="host"/> is a local/loopback host address.
+    /// </summary>
+    /// <param name="host">The address to use for determination.</param>
+    /// <param name="machineName">The name identifier assigned to the current Windows machine during installation.</param>
+    /// <returns><c>true</c> if <paramref name="host"/> is a local/loopback host address, otherwise <c>false</c></returns>
+    private static bool IsLocalHost(string host, string machineName)
+    {
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.Equals(machineName, StringComparison.OrdinalIgnoreCase) ||
+            host.StartsWith(machineName + ".", StringComparison.OrdinalIgnoreCase)) { return true; }
+
+        return IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address);
+    }
+
+    /// <summary> 
+    /// Recursively follows all links in <paramref name="fullPath"/>, including those whose target does not exist yet. 
+    /// </summary>
+    /// <remarks>
+    /// <b>Notes:</b> <br/>
+    /// <list type="bullet"/>
+    /// <item>This function does <b>NOT</b> open a link, it only reads the target's metadata from the file system. </item>
+    /// <item>A target on another machine is not modified, to avoid network requests. </item>
+    /// <item>This function describes a past representation much like <see cref="Validate"/>.</item>
+    /// </remarks>
+    /// <returns>
+    /// A path with no links in it, otherwise <c>null</c>, if a link is unreadable or <see cref="MaxLinkDepth"/> is reached.
+    /// </returns>
+    internal static string? ResolveLinks(string fullPath)
+    {
+        char[] separators = OperatingSystem.IsWindows() ? ['\\', '/'] : ['/'];
+
+        var currentLink = Path.GetPathRoot(fullPath) ?? string.Empty;
+        
+        var incomingLinks = new Stack<string>(
+            fullPath[currentLink.Length..]
+                .Split(separators, StringSplitOptions.RemoveEmptyEntries)
+                .Reverse()
+        );
+
+        var currentDepth = 0;
+
+        while (incomingLinks.TryPop(out var currentSegment) && currentDepth < MaxLinkDepth)
+        {
+            // Ignoring single dots.
+            if (currentSegment == ".") { continue; }
+
+            // The presence of a double-dot in the currentSegment indicates the parent of currentSegment path to use.
+            // In the words of the late Jerry Springer, "You are NOT the father!"
+            if (currentSegment == "..") { 
+                currentLink = Path.GetDirectoryName(currentLink) ?? currentLink; 
+                continue; 
+            }
+
+            var nextLink = Path.Combine(currentLink, currentSegment);
+            
+            string? target;
+
+            try { 
+                target = new FileInfo(nextLink).LinkTarget; 
+            }
+            
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+
+            if (target is null) { 
+                currentLink = nextLink; 
+                continue; 
+            }
+            
+            if (++currentDepth > MaxLinkDepth) { return null; }
+
+            var targetRootPath = Path.GetPathRoot(target) ?? string.Empty;
+            
+            if (targetRootPath.Length > 0) 
+            { 
+                currentLink = 
+                    Path.IsPathFullyQualified(target) ? 
+                        targetRootPath : 
+                        Path.GetPathRoot(Path.GetFullPath(target, currentLink))!; 
+            }
+
+            // Unlike path traversal which is FIFO, Stack<T> is LIFO, therefore the segments must be reversed to prevent misalignment.
+            var remainingTargetSegments = 
+                target[targetRootPath.Length..]
+                    .Split(separators, StringSplitOptions.RemoveEmptyEntries)
+                    .Reverse(); 
+
+            foreach (var segment in remainingTargetSegments) { 
+                incomingLinks.Push(segment); 
+            }
+
+            var hasUncOrDevicePrefix = currentLink.StartsWith(@"\\", StringComparison.Ordinal);
+
+            if (OperatingSystem.IsWindows() && hasUncOrDevicePrefix) {
+                return Path.Combine([currentLink, .. incomingLinks]);
+            }
+        }
+
+        return currentLink;
     }
 
     /// <summary>
@@ -580,21 +758,23 @@ public static partial class Library
     internal struct FileIdInfo
     {
         /// <summary> The serial number of the volume where the file is stored. </summary>
+        /// <remarks> This is the windows equivalent of <see cref="Stat.st_dev"/> </remarks>
         public ulong VolumeSerialNumber;
 
         /// <summary> The first 64 bits of <see cref="Identifier"/>. </summary>
-        /// <remarks> This is the windows equivalent of <see cref="Stat.st_dev"/> </remarks> 
         public ulong Low;
 
         /// <summary> The last 64 bits of <see cref="Identifier"/> </summary>
-        /// <remarks> This is the windows equivalent of <see cref="Stat.st_ino"/> </remarks>
         public ulong High;
 
         /// <summary>
-        /// A 128-bit identifer that is unique to the file system object whose information is contained in this struct.
+        /// A 128-bit identifer that is unique to the file system object whose information is contained in this struct. <br/>
+        /// This is the windows equivalent of <see cref="Stat.st_ino"/>
         /// </summary>
         public readonly UInt128 Identifier => new(High, Low);
     }
+
+    # region Native Windows Calls
 
     /// <summary> A native <c>GetFinalPathNameByHandleW</c> call on Windows X64 machines. </summary>
     /// <param name="hFile">A handle to a file or directory.</param>
@@ -698,4 +878,6 @@ public static partial class Library
     internal static partial bool GetFileInformationByHandleExNativeWindows(
         SafeFileHandle hFile, int infoClass, out FileIdInfo info, uint size
     );
+
+    #endregion
 }

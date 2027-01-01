@@ -64,7 +64,7 @@ public partial class ValidatePathHandleTests
         using var result = ValidatePathHandle(path, flags);
 
         Assert.Null(result.Handle);
-        Assert.Equal("the path does not exist", result.Validation.FailureReason);
+        Assert.Equal(FailureReasons.DoesNotExist, result.Validation.FailureReason);
     }
 
     /// <summary> Ensures <see cref="ValidatePathHandle"/> doesn't return a handle for a directory. </summary>
@@ -580,7 +580,7 @@ public partial class ValidatePathHandleTests
         ArgumentException.ThrowIfNullOrEmpty(file);
         ArgumentException.ThrowIfNullOrEmpty(other);
 
-        using var result = ValidatePathHandle(
+        using var result = ValidatePathHandleCore(
             file,
             ValidationFlags.IsFile,
             beforeOpen: path =>
@@ -588,14 +588,12 @@ public partial class ValidatePathHandleTests
                 // Moving the file instead of re-creating it, will ensure the original inode is not reallocated.
                 File.Move(path, path + ".moved");
                 File.CreateSymbolicLink(path, other);
-                return true;
             }
         );
 
         Assert.Null(result.Handle);
         Assert.False(result.Validation.IsValid);
-        Assert.Contains("openat failed", result.Validation.FailureReason);
-        Assert.DoesNotContain("path had changed", result.Validation.FailureReason);
+        Assert.Equal(FailureReasons.SymlinkRefused, result.Validation.FailureReason);
     }
 
     /// <summary>
@@ -609,7 +607,7 @@ public partial class ValidatePathHandleTests
 
         ArgumentException.ThrowIfNullOrEmpty(file);
 
-        using var result = ValidatePathHandle(
+        using var result = ValidatePathHandleCore(
             file,
             ValidationFlags.IsFile,
             beforeOpen: path =>
@@ -617,13 +615,12 @@ public partial class ValidatePathHandleTests
                 // Moving the file instead of re-creating it, will ensure the original inode is not reallocated.
                 File.Move(path, path + ".moved");
                 File.WriteAllText(path, "replacement");
-                return true;
             }
         );
 
         Assert.Null(result.Handle);
         Assert.False(result.Validation.IsValid);
-        Assert.Contains("path had changed", result.Validation.FailureReason);
+        Assert.Equal(FailureReasons.ChangedAtOpen, result.Validation.FailureReason);
     }
 
     /// <summary>
@@ -640,7 +637,7 @@ public partial class ValidatePathHandleTests
 
         ArgumentException.ThrowIfNullOrEmpty(file);
 
-        using var result = ValidatePathHandle(
+        using var result = ValidatePathHandleCore(
             file,
             ValidationFlags.IsFile,
             beforeOpen: path =>
@@ -648,13 +645,12 @@ public partial class ValidatePathHandleTests
                 // Moving the file instead of re-creating it, will ensure the original inode is not reallocated.
                 File.Move(path, path + ".moved");
                 scratch.CreateNamedPipeUnix(Path.GetFileName(path));
-                return true;
             }
         );
 
         Assert.Null(result.Handle);
         Assert.False(result.Validation.IsValid);
-        Assert.Contains("path had changed", result.Validation.FailureReason);
+        Assert.Equal(FailureReasons.ChangedAtOpen, result.Validation.FailureReason);
     }
 
     /// <summary> 
@@ -668,7 +664,7 @@ public partial class ValidatePathHandleTests
 
         ArgumentException.ThrowIfNullOrEmpty(file);
 
-        using var result = ValidatePathHandle(
+        using var result = ValidatePathHandleCore(
             file,
             ValidationFlags.IsFile,
             beforeOpen: path =>
@@ -676,13 +672,12 @@ public partial class ValidatePathHandleTests
                 // Moving the file instead of re-creating it, will ensure the original inode is not reallocated.
                 File.Move(path, path + ".moved");
                 Directory.CreateDirectory(path);
-                return true;
             }
         );
 
         Assert.Null(result.Handle);
         Assert.False(result.Validation.IsValid);
-        Assert.Contains("path had changed", result.Validation.FailureReason);
+        Assert.Equal(FailureReasons.ChangedAtOpen, result.Validation.FailureReason);
     }
 
     /// <summary>
@@ -701,7 +696,7 @@ public partial class ValidatePathHandleTests
         ArgumentException.ThrowIfNullOrEmpty(existingPath);
         ArgumentException.ThrowIfNullOrEmpty(targetPath);
 
-        using var result = ValidatePathHandle(
+        using var result = ValidatePathHandleCore(
             existingPath,
             ValidationFlags.IsFile,
             beforeOpen: path =>
@@ -710,13 +705,12 @@ public partial class ValidatePathHandleTests
                 File.Move(path, path + ".moved");
                 var fileInfo = new FileInfo(path);
                 CreateHardLinkUnix(targetPath, path);
-                return true;
             }
         );
 
         Assert.Null(result.Handle);
         Assert.False(result.Validation.IsValid);
-        Assert.Contains("the path had changed between validation", result.Validation.FailureReason);
+        Assert.Equal(FailureReasons.ChangedAtOpen, result.Validation.FailureReason);
     }
 
     /// <summary>
