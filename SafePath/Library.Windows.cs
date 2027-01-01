@@ -647,7 +647,22 @@ public static partial class Library
             host.Equals(machineName, StringComparison.OrdinalIgnoreCase) ||
             host.StartsWith(machineName + ".", StringComparison.OrdinalIgnoreCase)) { return true; }
 
-        return IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address);
+        if (IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address)) { return true; }
+
+        const string ipv6LiteralSuffix = ".ipv6-literal.net";
+        
+        if (!host.EndsWith(ipv6LiteralSuffix, StringComparison.OrdinalIgnoreCase)) { return false; }
+
+        // UNC ipv6 hostnames on Windows aren't parsable by default using IPAddress.
+        // "::1" is written as "--1" and "s" is written as "%" in IPV6 format.
+        // The code below is ensuring compatibility in such a case.
+        var sanitizedHost = 
+            host[..^ipv6LiteralSuffix.Length]
+                .Replace('-', ':')
+                .Replace('s', '%');
+                
+        return IPAddress.TryParse(sanitizedHost, out var ipv6AddressObj) && IPAddress.IsLoopback(ipv6AddressObj);
+
     }
 
     /// <summary> 
