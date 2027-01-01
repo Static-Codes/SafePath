@@ -89,7 +89,11 @@ public static partial class Library
 
             var rootPath = line[valueStartIndex..].Trim().Trim('"');
 
-            if (rootPath.StartsWith('/')) { return rootPath.EndsWith('/') ? rootPath : $"{rootPath}/"; }
+            if (rootPath.StartsWith('/')) { 
+                return rootPath.EndsWith('/') ? 
+                    rootPath : 
+                    $"{rootPath}/"; 
+            }
         }
 
         return defaultValue;
@@ -110,18 +114,28 @@ public static partial class Library
         var remainingPath = path[mountRoot.Length..];
 
         // A path is not reserved if remainingPath:
-        // - 1. Has a length less than 3 chars ('c/X' is the shortest supported path).
-        // - 2. Doesn't start with a lowercase drive letter.
-        // - 3. Doesn't have a forward slash as its second char.
+        //     1. Has a length less than 3 chars ('c/X' is the shortest supported path).
+        //     2. Doesn't start with a lowercase drive letter.
+        //     3. Doesn't have a forward slash as its second char.
         var isNotDriveLetter = remainingPath.Length < 3 || 
                             !char.IsAsciiLetter(remainingPath[0]) || 
                             remainingPath[1] != '/';
 
         if (isNotDriveLetter) { return false; }
 
+        // Now remainingPath is guranteed to:
+        //     1. Have a length of atleast 3.
+        //     2. Start with a lowercase drive letter.
+        //     3. Have a forward slash at index 2.
+
         var remainingPathNoDriveLetter = remainingPath[2..];
 
-        return WslReservedWindowsDirectories.Contains(remainingPathNoDriveLetter, StringComparer.OrdinalIgnoreCase);
+
+        var segment = remainingPathNoDriveLetter.Split('/')[0] // Retriving the first segment
+                                                .Split(':')[0] // Stripping the ADS suffix from the segment, if present.
+                                                .TrimEnd('.', ' '); // Trimming trailing dots and whitespace from the segment, if present.
+
+        return WslReservedWindowsDirectories.Contains(segment, StringComparer.OrdinalIgnoreCase);
     }
 
 }
