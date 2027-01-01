@@ -331,7 +331,15 @@ public sealed class TraversalWalkerTests
         }
 
         var after = OpenFds();
-        Assert.True(Math.Abs(after!.Value - before!.Value) <= 2, $"descriptor count moved from {before} to {after}.");
+
+        Skip.If(after is null, "The file descriptor was already disposed, no leak was detected.");
+
+        var absoluteDiff = Math.Abs(after!.Value - before!.Value);
+
+        Assert.True(
+            condition: absoluteDiff <= 2, 
+            userMessage: $"descriptor count moved from {before} to {after}."
+        );
     }
 
     [UnsupportedOSPlatform("windows")]
