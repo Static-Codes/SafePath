@@ -410,7 +410,11 @@ public static partial class Library
     private static void ThrowIfAccessIsInvalid(FileAccess access)
     {
         if (access is not (FileAccess.Read or FileAccess.Write or FileAccess.ReadWrite)) {
-            throw new ArgumentException("The requested access must be Read, Write or ReadWrite.");
+            throw new ArgumentOutOfRangeException(
+                nameof(access), 
+                access, 
+                "access must be FileAccess.Read, FileAccess.Write or FileAccess.ReadWrite."
+            );
         }
     }
 
