@@ -26,7 +26,7 @@ jobs:
             echo "Using version override: $VERSION_OVERRIDE"
             echo "version=$VERSION_OVERRIDE" >> "$GITHUB_OUTPUT"
           else
-            version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:pn' SafePath/SafePath.csproj)
+            version=$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|pn' SafePath/SafePath.csproj)
             if [ -z "$version" ]; then
               echo "Error: Could not extract version from SafePath/SafePath.csproj"
               exit 1
