@@ -1,0 +1,85 @@
+name: Build and push NuGet package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_override:
+        description: 'Version override (leave empty to use version from SafePath.csproj)'
+        required: false
+        type: string
+
+jobs:
+  get-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract version from SafePath.csproj
+        id: version
+        run: |
+          if [ -n "${{ inputs.version_override }}" ]; then
+            echo "Using version override: ${{ inputs.version_override }}"
+            echo "version=${{ inputs.version_override }}" >> "$GITHUB_OUTPUT"
+          else
+            version=$(grep -oP '(?<=<VersionPrefix>)[^<]+' SafePath/SafePath.csproj)
+            echo "Extracted version from SafePath.csproj: $version"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: get-version
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - framework: net10.0
+            dotnet: 10.0.x
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET ${{ matrix.dotnet }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.dotnet }}
+
+      - name: Run Tests
+        run: |
+          cd SafePath.Tests
+          dotnet run -f ${{ matrix.framework }}
+
+  build-and-publish:
+    needs: [get-version, test]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Pack the package
+        run: |
+          dotnet pack SafePath/SafePath.csproj --configuration Release /p:VersionPrefix=${{ needs.get-version.outputs.version }}
+
+      - name: NuGet login
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: NuGet push
+        run: |
+          dotnet nuget push **/*.nupkg \
+            --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" \
+            --source https://api.nuget.org/v3/index.json
