@@ -19,10 +19,12 @@ jobs:
 
       - name: Extract version from SafePath.csproj
         id: version
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
         run: |
-          if [ -n "${{ inputs.version_override }}" ]; then
-            echo "Using version override: ${{ inputs.version_override }}"
-            echo "version=${{ inputs.version_override }}" >> "$GITHUB_OUTPUT"
+          if [ -n "$VERSION_OVERRIDE" ]; then
+            echo "Using version override: $VERSION_OVERRIDE"
+            echo "version=$VERSION_OVERRIDE" >> "$GITHUB_OUTPUT"
           else
             version=$(grep -oP '(?<=<VersionPrefix>)[^<]+' SafePath/SafePath.csproj)
             echo "Extracted version from SafePath.csproj: $version"
